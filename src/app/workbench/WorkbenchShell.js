@@ -1216,6 +1216,7 @@ const WB_RAIL_ICONS = {
   versions: 'versions',
   datatype: 'layers',
   checkrule: 'check',
+  quality: 'quality',
   extensions: 'extensions',
 };
 

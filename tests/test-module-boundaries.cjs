@@ -7,6 +7,7 @@
 //     不再给数据项目挂指标平台、指标定位事件与“打开模型”跳转；
 //  3) 模型编辑器不再有“指标关联”页签，字段删除恢复为直接删除（无指标影响确认接缝）；
 //  4) getWorkbenchPrimaryNavs('data') 不含 metrics；指标库导航不变；
+//  4b) Task G.2：数据左轨顺序 模型/总览/标准/质量/交付/数据库/版本，“质量”=规则检查（menuType 5）；
 //  5) 旧数据项目（含合法的 profile.metricPlatform 存储）经打开（transformationData）与数据侧写操作
 //     （建表、删字段 + 保存）后 metricPlatform 深相等（Review Focus 5）；夹具先自检“确实能被指标失效写入改变”。
 // 运行: node tests/test-module-boundaries.cjs（仓库根目录）。数据均为合成夹具。
@@ -154,6 +155,54 @@ test("getWorkbenchPrimaryNavs('metrics') 仍只有指标一个入口（menuType 
   const navs = navigation.getWorkbenchPrimaryNavs('metrics');
   assert.deepEqual(navs.map(nav => nav.id), ['metrics']);
   assert.equal(navs[0].menuType, '11');
+});
+
+// ---- 4b) 数据建模左轨重组（Task G.2）：模型/总览/标准/质量/交付/数据库/版本，规则检查作为“质量” ----
+const DATA_RAIL_ORDER = ['model', 'overview', 'standard', 'quality', 'delivery', 'database', 'versions'];
+test('数据项目与旧项目（module 缺失）左轨顺序精确为 模型/总览/标准/质量/交付/数据库/版本', () => {
+  ['data', undefined].forEach((module) => {
+    assert.deepEqual(navigation.getWorkbenchPrimaryNavs(module).map(nav => nav.id), DATA_RAIL_ORDER);
+  });
+});
+test('“质量”入口进入规则检查（menuType 5），且仅在规则检查页高亮', () => {
+  const quality = navigation.getWorkbenchPrimaryNavs('data').filter(nav => nav.id === 'quality')[0];
+  assert.equal(quality.menuType, '5');
+  assert.deepEqual(quality.activeMenuTypes, ['5']);
+  assert.equal(quality.icon, 'fa-check-square-o');
+  assert.ok(!quality.readOnlyHidden, '质量入口只读模式下仍可用');
+});
+test('只读模式下仅 标准、版本 按 readOnlyHidden 隐藏，其余入口可用', () => {
+  const READING = 'reading-flag';
+  const navs = navigation.getWorkbenchPrimaryNavs('data');
+  const hidden = navs.filter(nav => navigation.isWorkbenchNavDisabled(nav, READING, READING)).map(nav => nav.id);
+  assert.deepEqual(hidden, ['standard', 'versions']);
+  assert.deepEqual(navs.filter(nav => navigation.isWorkbenchNavDisabled(nav, 'edit', READING)), []);
+});
+test('左轨每个入口在 zh/en 都有 workbench.domain.<id> 标签（质量 / Quality）', () => {
+  const zh = loadEsModule(path.join(ROOT, 'src/lang/zh.js')).exports.default;
+  const en = loadEsModule(path.join(ROOT, 'src/lang/en.js')).exports.default;
+  DATA_RAIL_ORDER.forEach((id) => {
+    assert.equal(typeof zh.workbench.domain[id], 'string', `zh 缺 workbench.domain.${id}`);
+    assert.equal(typeof en.workbench.domain[id], 'string', `en 缺 workbench.domain.${id}`);
+  });
+  assert.equal(zh.workbench.domain.quality, '质量');
+  assert.equal(en.workbench.domain.quality, 'Quality');
+});
+test('左轨“质量”有专属线性图标；规则检查的次级入口保持可用', () => {
+  const shell = read('src/app/workbench/WorkbenchShell.js');
+  const icons = read('src/app/workbench/icons.js');
+  const railIcons = (shell.match(/const WB_RAIL_ICONS = \{([\s\S]*?)\};/) || [])[1] || '';
+  const qualityIcon = (railIcons.match(/\bquality:\s*'([^']+)'/) || [])[1];
+  assert.ok(qualityIcon, 'WB_RAIL_ICONS 缺 quality 映射');
+  assert.ok(new RegExp(`\\n\\s*${qualityIcon}:\\s*'`).test(icons), `icons.js 缺 ${qualityIcon} 图标`);
+  const secondary = navigation.getWorkbenchSecondaryNavs().filter(nav => nav.id === 'checkrule')[0];
+  assert.ok(secondary && secondary.menuType === '5', '次级规则检查入口仍在');
+});
+test("旧画图/业务项目导航本任务不变", () => {
+  assert.deepEqual(navigation.getWorkbenchPrimaryNavs('drawing').map(nav => nav.id),
+    ['model', 'business', 'drawing', 'standard', 'delivery', 'versions']);
+  assert.deepEqual(navigation.getWorkbenchPrimaryNavs('business').map(nav => nav.id),
+    ['model', 'business', 'drawing', 'standard', 'delivery', 'versions']);
 });
 
 // ---- 5) 旧数据项目的 profile.metricPlatform 经数据侧写操作不变 ----

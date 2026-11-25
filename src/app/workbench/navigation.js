@@ -161,10 +161,13 @@ const DATA_WORKBENCH_PRIMARY_NAVS = () => ([
   // S3：资源总览（menuType 10）——真实统计面板，独立左轨入口
   {id: 'overview', menuType: '10', icon: 'fa-tachometer', activeMenuTypes: ['10']},
   // 决定 P2：指标平台已独立为指标库项目（module=metrics），数据项目左轨不再有指标入口
-  {id: 'database', menuType: '9', icon: 'fa-database', activeMenuTypes: ['9']},
+  // G.2：左轨顺序 模型/总览/标准/质量/交付/数据库/版本；
   // 与旧布局一致：只读模式隐藏数据标准与版本入口（对应旧 TabItem key=6/4 的 hidden 语义）
   {id: 'standard', menuType: '6', icon: 'fa-book', activeMenuTypes: ['6'], readOnlyHidden: true},
+  // G.2：规则检查（menuType 5）作为“质量”主入口；次级栏的规则检查入口保留
+  {id: 'quality', menuType: '5', icon: 'fa-check-square-o', activeMenuTypes: ['5']},
   {id: 'delivery', menuType: '3', icon: 'fa-code', activeMenuTypes: ['3']},
+  {id: 'database', menuType: '9', icon: 'fa-database', activeMenuTypes: ['9']},
   {id: 'versions', menuType: '4', icon: 'fa-history', activeMenuTypes: ['4'], readOnlyHidden: true},
 ]);
 

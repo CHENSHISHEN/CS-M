@@ -49,6 +49,8 @@ const WB_ICON_PATHS = {
   metrics: 'M4 5v14h16M7 15l3.5-4.5 3 2.5L18 7m-2.5 0H18v2.5',
   // 规则（勾选旗）
   check: 'm5 13 4 4L19 7',
+  // G.2：质量（方框内勾选，对应 fa-check-square-o）
+  quality: 'M4 4h16v16H4zM8 12l3 3 5-6',
 };
 
 export const WbIcon = React.memo(({name, size = 14, className}) => {
