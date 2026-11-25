@@ -28,6 +28,7 @@ import {
   sidecarErrorReason,
 } from '../../lib/metadata';
 import { Message, FormatMessage } from '../../components';
+import {rebaseModelLinks} from '../../lib/metrics/linkPath';
 
 /*
 * 核心的action 负责整个项目的保存和删除
@@ -240,12 +241,16 @@ export const saveProject = (data, title, saveAs, callback) => {
           hasMetadataId(knownId) ? {...baseData, metadataId: knownId} : baseData, () => Math.uuid());
         if (saveAs) {
           const getName = p => basename(p, '.json').split('.')[0];
+          // 指标库另存为：模型来源的相对路径按新文件位置重算（旧位置 info 解析出绝对路径）
+          const rebasedLinks = (target, newPath) => (target.module === 'metrics'
+            ? {modelLinks: rebaseModelLinks(target.modelLinks, info, newPath)} : {});
           const path = await saveJsonPromiseAs(tempData, (d, f) => {
             const oldData = JSON.parse(d.toString().replace(/^\uFEFF/, ''));
             oldData.name = getName(f);
-            return JSON.stringify(oldData, null, 2);
+            return JSON.stringify({...oldData, ...rebasedLinks(oldData, f)}, null, 2);
           });
           const name = getName(path);
+          Object.assign(tempData, rebasedLinks(tempData, path));
           await withCallback(cb => addHistory({
             describe: tempData.describe || '', name, avatar: tempData.avatar || '', path,
           }, cb)(dispatch, getState));

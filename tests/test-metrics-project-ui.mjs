@@ -10,13 +10,22 @@ import assert from 'node:assert/strict';
 import {createRequire} from 'node:module';
 import * as metricApi from '../src/lib/metric_platform';
 import {exportModelMetadata} from '../src/lib/metadata';
-import {getWorkbenchPrimaryNavs} from '../src/app/workbench/navigation';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {
+  getWorkbenchPrimaryNavs, isMetricsLibraryCommandBlocked, METRICS_LIBRARY_COMMANDS,
+} from '../src/app/workbench/navigation';
 import zh from '../src/lang/zh';
 import en from '../src/lang/en';
 import {
   resolveLinkPath, relativeLinkPath, readSidecarDoc, prepareSidecar, applyLink, applyRelink,
   syncLinkFromFile, unlinkLink, modelOfObject, createMetricsLibraryRunner, isMetricsLibrary,
+  rebaseModelLinks,
 } from '../src/app/metrics/modelLinks';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const require = createRequire(import.meta.url);
 const fixtures = require('./metrics/core-fixtures.cjs');
@@ -278,6 +287,62 @@ ok('modelOfObject：按快照中的 objectId 找到数据项目名与路径；�
     {projectId: 'dp-trade', projectName: '交易数据', path: '../data/交易数据.metadata.json'});
   assert.equal(modelOfObject(project, 'nope'), null);
   assert.equal(modelOfObject(null, ENTITY), null);
+});
+
+// ---- 7) 另存为重算模型来源路径（R-F2-6） ----
+ok('rebaseModelLinks：按新文件位置重算相对路径；绝对路径/无法解析的保持；无变化返回原数组', () => {
+  const links = [
+    {projectId: 'a', path: '../data/a.metadata.json'},
+    {projectId: 'b', path: 'D:\\x\\b.metadata.json'},
+    {projectId: 'c', path: 'c.metadata.json'},
+  ];
+  const moved = rebaseModelLinks(links, '/work/metrics/lib.pdma.json', '/work/archive/2026/lib.pdma.json');
+  assert.deepEqual(moved.map(link => link.path),
+    ['../../data/a.metadata.json', 'D:\\x\\b.metadata.json', '../../metrics/c.metadata.json']);
+  assert.equal(moved[1], links[1]);
+  assert.equal(links[0].path, '../data/a.metadata.json', '不修改入参');
+  moved.forEach((link, index) => assert.equal(
+    resolveLinkPath('/work/archive/2026/lib.pdma.json', link.path),
+    resolveLinkPath('/work/metrics/lib.pdma.json', links[index].path)));
+  assert.equal(rebaseModelLinks(links, '/work/metrics/lib.pdma.json', '/work/metrics/copy.pdma.json'), links);
+  assert.equal(rebaseModelLinks(links, null, '/w/x.pdma.json'), links);
+  assert.equal(rebaseModelLinks(undefined, '/a', '/b'), undefined);
+  const win = rebaseModelLinks([{projectId: 'w', path: '../data/w.metadata.json'}],
+    'C:\\work\\metrics\\lib.pdma.json', 'C:\\work\\lib.pdma.json');
+  assert.equal(win[0].path, 'data/w.metadata.json');
+});
+
+// ---- 8) 顶栏与命令（指标库只保留适用操作） ----
+ok('isMetricsLibraryCommandBlocked：指标库只放行保存/另存为/刷新/主题；其他项目不受影响', () => {
+  assert.deepEqual(METRICS_LIBRARY_COMMANDS, ['save', 'saveAs', 'refresh', 'theme']);
+  METRICS_LIBRARY_COMMANDS.forEach(key => assert.equal(isMetricsLibraryCommandBlocked('metrics', key), false, key));
+  ['pdman', 'importDDL', 'excel', 'db', 'domains', 'appCodes', 'importConfig', 'importDicts', 'toggleCase',
+    'configMenu', 'aiAssistant', 'history', 'word', 'sql', 'png', 'forwardEngineering', 'compareTable',
+    'dbConnectMenu', 'empty', 'alignLeft', undefined].forEach(
+    key => assert.equal(isMetricsLibraryCommandBlocked('metrics', key), true, String(key)));
+  ['data', undefined, 'drawing', 'business'].forEach(
+    module => assert.equal(isMetricsLibraryCommandBlocked(module, 'importConfig'), false, String(module)));
+});
+ok('宿主 iconClick / _openModal 对指标库先拦截；顶栏按 metricsLibrary 隐藏导入/导出/工具/搜索/AI/设置', () => {
+  const main = read('src/app/main/index.js');
+  const iconClick = main.slice(main.indexOf('const iconClick = (e, key) => {'));
+  const guard = iconClick.indexOf('isMetricsLibraryCommandBlocked(dataSourceRef.current?.module, key)) return;');
+  assert.ok(guard > 0 && guard < iconClick.indexOf('switch (key)'), 'iconClick 在分支表之前拦截');
+  const openModal = main.slice(main.indexOf('const _openModal = (name, active) => {'));
+  assert.ok(openModal.indexOf('if (isMetricsLibrary(dataSourceRef.current)) return;') < openModal.indexOf('let modal'));
+  assert.ok(main.includes('metricsLibrary={isMetricsProject}'), '顶栏收到指标库标记');
+  const shell = read('src/app/workbench/WorkbenchShell.js');
+  const topbar = shell.slice(shell.indexOf('export const WorkbenchTopbar'), shell.indexOf('export const WorkbenchSidebar'));
+  assert.ok(topbar.includes("if (isMetricsLibraryCommandBlocked(metricsLibrary ? 'metrics' : null, m.key)) return;"));
+  ["title={FormatMessage.string({id: 'toolbar.import'})}", "title={FormatMessage.string({id: 'toolbar.export'})}",
+    "title={FormatMessage.string({id: 'toolbar.tool'})}", '<SearchSuggest'].forEach((marker) => {
+    const at = topbar.indexOf(marker);
+    assert.ok(at > 0, marker);
+    const before = topbar.slice(Math.max(0, at - 200), at);
+    assert.ok(before.includes('!metricsLibrary &&'), `${marker} 受 metricsLibrary 门控`);
+  });
+  const more = topbar.slice(topbar.indexOf('const moreMenus = useMemo'), topbar.indexOf('const aiEntry'));
+  assert.ok(more.includes('if (metricsLibrary)') && !more.includes('aiAssistant') && !more.includes('configMenu'));
 });
 
 ok('新增文案 zh/en 齐全', () => {

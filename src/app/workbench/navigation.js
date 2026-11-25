@@ -184,6 +184,13 @@ const METRICS_LIBRARY_PRIMARY_NAVS = () => ([
   {id: 'metrics', menuType: '11', icon: 'fa-line-chart', activeMenuTypes: ['11']},
 ]);
 
+// 指标库独立项目（F.2）的顶栏命令白名单：保存、另存为、刷新、主题（返回项目为独立按钮）。
+// 其余命令（导入/导出/工具/设置/AI/历史/新建对象/画布操作等）面向数据项目，会把模型或配置写进
+// 指标库文件，一律屏蔽——顶栏不显示，宿主 iconClick 也直接忽略（覆盖快捷键与折叠菜单）
+export const METRICS_LIBRARY_COMMANDS = ['save', 'saveAs', 'refresh', 'theme'];
+export const isMetricsLibraryCommandBlocked = (module, key) =>
+  module === 'metrics' && METRICS_LIBRARY_COMMANDS.indexOf(key) < 0;
+
 export const getWorkbenchPrimaryNavs = (module) => {
   if (module === 'metrics') return METRICS_LIBRARY_PRIMARY_NAVS();
   return isDataWorkbenchModule(module)

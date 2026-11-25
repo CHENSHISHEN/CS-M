@@ -115,6 +115,7 @@ import {
   writeWorkbenchInspectorWidth,
   clampWorkbenchInspectorWidth,
   isDataWorkbenchModule,
+  isMetricsLibraryCommandBlocked,
   workbenchInspectorHidden,
   workbenchSidebarHidden,
 } from '../workbench/navigation';
@@ -1913,6 +1914,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   };
   const tempData = {};
   const _openModal = (name, active) => {
+    // F.2：设置/数据库等弹窗都面向数据项目（会写 profile/dbConn），指标库独立项目不打开
+    if (isMetricsLibrary(dataSourceRef.current)) return;
     let modal = null;
     let Com = '';
     let title = '';
@@ -2311,6 +2314,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     return m.defName || m.defKey;
   };
   const iconClick = (e, key) => {
+    // F.2：指标库独立项目只接受保存/另存为/刷新/主题，其余命令会把数据项目结构写进指标库
+    if (isMetricsLibraryCommandBlocked(dataSourceRef.current?.module, key)) return;
     switch (key) {
       case 'save': saveProject();break;
       case 'refresh': refreshProject();break;
@@ -2825,6 +2830,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
         canvasExportable={!(activeTab?.type !== 'diagram' || (menuType !== '1' && menuType !== '2'))}
         compact={wbWindowWidth <= 1280}
         dataPlatform={isDataWorkbenchModule(restProps.dataSource?.module)}
+        metricsLibrary={isMetricsProject}
       />
       {menuType === '7' ? (
         <div className={`${currentPrefix}-home-drawing-area`}>

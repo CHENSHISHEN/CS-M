@@ -11,6 +11,7 @@ import {
   getWorkbenchSecondaryNavs,
   isWorkbenchNavDisabled,
   isDataWorkbenchModule,
+  isMetricsLibraryCommandBlocked,
   WB_SIDEBAR_MIN,
   WB_SIDEBAR_MAX,
   WB_INSPECTOR_MIN,
@@ -258,7 +259,7 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
                                             onToggleTheme, iconClick, openModal,
                                             onCreateObject, canvasExportable, compact, hideModelCreate, onReturnPlatform,
                                             onOpenAiAssistant, openForwardEngineering,
-                                            dataPlatform: dataPlatformProp}) => {
+                                            dataPlatform: dataPlatformProp, metricsLibrary}) => {
   const readOnly = mode === READING;
   const themeMode = dataSource?.profile?.themeMode;
   const menuClick = (m, e) => iconClick && iconClick(e, m.key);
@@ -398,6 +399,13 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
     // 只读（READING）语义与原头部一致：工具区全部隐藏，
     // 更多仅保留安全入口，不暴露另存/设置/大小写/数据库维护等编辑路径；
     // AI 助手保留（只读项目仍可对话/预演，提交由网关 READ_ONLY 守卫阻断）
+    // 指标库独立项目：更多里只保留另存为与刷新（AI/设置/历史等面向数据项目）
+    if (metricsLibrary) {
+      return readOnly ? [] : [
+        {key: 'saveAs', name: FormatMessage.string({id: 'toolbar.saveAs'})},
+        {key: 'refresh', name: FormatMessage.string({id: 'toolbar.refresh'})},
+      ];
+    }
     const aiEntry = onOpenAiAssistant ? [{
       key: 'aiAssistant', name: FormatMessage.string({id: 'toolbar.aiAssistant'}),
     }] : [];
@@ -424,9 +432,11 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
     return base.concat(folded);
     // toolMenus 随 canForward 变化（无前向工程入口的宿主不显示“生成物理模型”），compact 并入组须同步
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compact, themeMode, readOnly, onOpenAiAssistant, toolMenus, dbMenus, dataPlatform]);
+  }, [compact, themeMode, readOnly, onOpenAiAssistant, toolMenus, dbMenus, dataPlatform,
+    metricsLibrary]);
   // 顶栏统一命令执行路径：桌面独立组与 compact 并入组走同一分支表，避免 key 被漏转发
   const runTopCommand = (m, e) => {
+    if (isMetricsLibraryCommandBlocked(metricsLibrary ? 'metrics' : null, m.key)) return;
     if (m.key === 'configMenu') {
       openModal && openModal('config');
     } else if (m.key === 'dbConnectMenu') {
@@ -465,7 +475,7 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
       </span>
     </div>
     <div className={`${currentPrefix}-wb-topbar-menus`}>
-      {!hideModelCreate && <WbMenuButton
+      {!hideModelCreate && !metricsLibrary && <WbMenuButton
         currentPrefix={currentPrefix}
         title={FormatMessage.string({id: 'toolbar.create'})}
         icon='plus'
@@ -473,7 +483,7 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
         menuClick={(m) => onCreateObject && onCreateObject(m.key)}
         disabled={readOnly}
       />}
-      {!compact && !dataPlatform && <WbMenuButton
+      {!compact && !dataPlatform && !metricsLibrary && <WbMenuButton
         currentPrefix={currentPrefix}
         title={FormatMessage.string({id: 'toolbar.dbConnect'})}
         icon='databaseIcon'
@@ -481,23 +491,24 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
         menuClick={dbClick}
         disabled={readOnly}
       />}
-      <WbMenuButton
+      {/* 指标库独立项目不显示导入/导出/工具（均面向数据项目） */}
+      {!metricsLibrary && <WbMenuButton
         currentPrefix={currentPrefix}
         title={FormatMessage.string({id: 'toolbar.import'})}
         icon='import'
         menus={importMenus}
         menuClick={menuClick}
         disabled={readOnly}
-      />
-      <WbMenuButton
+      />}
+      {!metricsLibrary && <WbMenuButton
         currentPrefix={currentPrefix}
         title={FormatMessage.string({id: 'toolbar.export'})}
         icon='export'
         menus={exportMenus}
         menuClick={menuClick}
         disabled={readOnly}
-      />
-      {!compact && <WbMenuButton
+      />}
+      {!compact && !metricsLibrary && <WbMenuButton
         currentPrefix={currentPrefix}
         title={FormatMessage.string({id: 'toolbar.tool'})}
         icon='settings'
@@ -507,13 +518,13 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
       />}
     </div>
     <div className={`${currentPrefix}-wb-topbar-search`}>
-      <SearchSuggest
+      {!metricsLibrary && <SearchSuggest
         getSearchDataSource={getSearchDataSource}
         jumpPosition={jumpPosition}
         jumpDetail={jumpDetail}
         placeholder={FormatMessage.string({id: 'toolbar.search'})}
         dataSource={dataSource}
-      />
+      />}
     </div>
     <div className={`${currentPrefix}-wb-topbar-actions`}>
       {onReturnPlatform && <button type='button' className={`${currentPrefix}-wb-btn`} onClick={onReturnPlatform}><FormatMessage id='platformV3.returnToPlatform'/></button>}

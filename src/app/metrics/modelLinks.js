@@ -10,86 +10,15 @@ import {
   buildMetricsModelView, mergeMetricsView, linkModel, syncModel, relinkModel, unlinkModel,
   METRICS_PROJECT_MODULE,
 } from '../../lib/metric_platform';
+import {resolveLinkPath, relativeLinkPath} from '../../lib/metrics/linkPath';
+
+export {resolveLinkPath, relativeLinkPath, rebaseModelLinks} from '../../lib/metrics/linkPath';
 
 export const isMetricsLibrary = dataSource =>
   dataSource != null && dataSource.module === METRICS_PROJECT_MODULE;
 
-// ---- 路径（相对 ↔ 绝对） ----
-const DRIVE_RE = /^([A-Za-z]):[\\/]/;
-const UNC_RE = /^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)/;
-const isText = value => typeof value === 'string' && value !== '';
-const splitSegments = text => text.split(/[\\/]+/).filter(part => part !== '');
-
-// 绝对路径 → {root, key（比较用）, windows, segments}；非绝对路径为 null
-const parseAbsolute = (text) => {
-  if (!isText(text)) return null;
-  const drive = DRIVE_RE.exec(text);
-  if (drive) {
-    const root = `${drive[1].toUpperCase()}:`;
-    return {root, key: root, windows: true, segments: splitSegments(text.slice(2))};
-  }
-  const unc = UNC_RE.exec(text);
-  if (unc) {
-    const root = `\\\\${unc[1]}\\${unc[2]}`;
-    const rest = splitSegments(text.slice(unc[0].length));
-    return {root, key: root.toLowerCase(), windows: true, segments: rest};
-  }
-  if (text.charAt(0) === '/') {
-    return {root: '/', key: '/', windows: false, segments: splitSegments(text)};
-  }
-  return null;
-};
-
-// 规范化 '.' 与 '..'（越过根目录的 '..' 丢弃）
-const normalizeSegments = (segments) => {
-  const out = [];
-  segments.forEach((part) => {
-    if (part === '.') return;
-    if (part === '..') {
-      out.pop();
-      return;
-    }
-    out.push(part);
-  });
-  return out;
-};
-
-const formatAbsolute = (parsed, segments) => (parsed.windows
-  ? `${parsed.root}\\${segments.join('\\')}`
-  : `/${segments.join('/')}`);
-
-const sameSegment = (windows, a, b) => (windows ? a.toLowerCase() === b.toLowerCase() : a === b);
-
-// 关联路径 → 绝对路径（相对于 projectPath 所在目录）；无法解析时为 null
-export const resolveLinkPath = (projectPath, linkPath) => {
-  if (!isText(linkPath)) return null;
-  const absolute = parseAbsolute(linkPath);
-  if (absolute != null) return formatAbsolute(absolute, normalizeSegments(absolute.segments));
-  const base = parseAbsolute(projectPath);
-  if (base == null) return null;
-  const dir = base.segments.slice(0, -1);
-  return formatAbsolute(base, normalizeSegments(dir.concat(splitSegments(linkPath))));
-};
-
-// 绝对路径 → 存入关联的路径：同根时为相对 projectPath 所在目录的路径（'/' 分隔），否则原样（绝对）
-export const relativeLinkPath = (projectPath, targetPath) => {
-  const target = parseAbsolute(targetPath);
-  const base = parseAbsolute(projectPath);
-  if (target == null || base == null) return targetPath;
-  if (target.windows !== base.windows || target.key !== base.key) return targetPath;
-  const dir = normalizeSegments(base.segments).slice(0, -1);
-  const segments = normalizeSegments(target.segments);
-  let common = 0;
-  while (common < dir.length && common < segments.length
-    && sameSegment(base.windows, dir[common], segments[common])) {
-    common += 1;
-  }
-  const ups = [];
-  for (let i = common; i < dir.length; i += 1) ups.push('..');
-  return ups.concat(segments.slice(common)).join('/');
-};
-
 // ---- 读取元数据旁路文件 ----
+const isText = value => typeof value === 'string' && value !== '';
 const SIDECAR_SUFFIX = /\.metadata\.json$/i;
 const FILE_MESSAGE_KEYS = {
   LINK_FILE_MISSING: 'metrics.links.fileMissing',

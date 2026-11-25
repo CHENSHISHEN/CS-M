@@ -11,6 +11,7 @@ const {loadEsModule, loadMetricApi, PROJECT_ROOT} = require('../metrics/loader.c
 
 const metadata = loadEsModule(path.join(PROJECT_ROOT, 'src', 'lib', 'metadata', 'index.js')).exports;
 const metricApi = loadMetricApi();
+const linkPath = loadEsModule(path.join(PROJECT_ROOT, 'src', 'lib', 'metrics', 'linkPath.js')).exports;
 // 新建项目合并的空模板桩（数据项目默认配置）：指标库不得合并（R-F2-1）
 const EMPTY_TEMPLATE = {
   profile: {default: {db: 'DB-TPL'}},
@@ -44,8 +45,60 @@ const evalModule = (rel, deps) => {
   return mod.exports;
 };
 
+// 真实的 src/lib/datasource_util.js（含 transformationData 全部旧版迁移）：依赖按 tests/test-catalog-data.cjs
+// 的方式加载真实纯模块，只替换缓存/事件等运行期依赖；compareVersion 用真实 src/lib/update.js
+let realDatasourceUtil = null;
+const loadRealDatasourceUtil = () => {
+  if (realDatasourceUtil != null) return realDatasourceUtil;
+  const vm = require('vm');
+  const lodash = require(path.join(PROJECT_ROOT, 'node_modules', 'lodash'));
+  const vmLoad = (rel, imports = {}) => {
+    const api = {};
+    const code = babel.transformFileSync(path.join(PROJECT_ROOT, rel), {
+      babelrc: false, configFile: false,
+      presets: [[require.resolve('@babel/preset-env'), {targets: {node: 'current'}}]],
+    }).code;
+    vm.runInNewContext(code, {exports: api, Math, console, require(name) {
+      if (Object.prototype.hasOwnProperty.call(imports, name)) return imports[name];
+      throw new Error(`未提供依赖 ${name}（${rel}）`);
+    }}, {filename: rel});
+    return api;
+  };
+  const readJson = rel => JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, rel), 'utf8'));
+  const catalog = vmLoad('src/lib/model_catalog.js');
+  const conceptLinks = vmLoad('src/lib/concept_logical_links.js');
+  const fieldRecommendation = vmLoad('src/lib/field_recommendation.js');
+  const dataStandardLibrary = vmLoad('src/lib/data_standard_library.js', {'./field_recommendation': fieldRecommendation});
+  const modelRules = vmLoad('src/lib/quality/modelRules.js', {'../data_standard_library.js': dataStandardLibrary});
+  const projectMetadata = vmLoad('src/lib/quality/projectMetadata.js', {'./modelRules.js': modelRules});
+  const metricHash = vmLoad('src/lib/metrics/hash.js');
+  const metricErrors = vmLoad('src/lib/metrics/errors.js');
+  const metricStore = vmLoad('src/lib/metrics/store.js', {'./hash': metricHash, './errors': metricErrors});
+  const metricPersistence = vmLoad('src/lib/metrics/persistence.js', {'./store': metricStore, './hash': metricHash});
+  const string = {firstUp: s => s[0].toUpperCase() + s.slice(1)};
+  const util = vmLoad('src/lib/utils.js', {
+    './template/教学管理系统.pdma.json': {}, '../lang': {}, lodash, dot: {},
+    '../../profile': {separator: '::'}, './string': string,
+    './Math': {}, './model_catalog': catalog, './concept_logical_links': conceptLinks,
+    './quality/projectMetadata': projectMetadata, './metrics/persistence': metricPersistence,
+  });
+  const update = vmLoad('src/lib/update.js', {
+    './middle': {platform: 'json'}, '../../package.json': readJson('package.json'), http: {},
+  });
+  realDatasourceUtil = vmLoad('src/lib/datasource_util.js', {
+    'lodash/object': lodash, moment: {}, components: {FormatMessage: {string: ({id}) => id}},
+    './cache': {getAllTabData: () => ({})}, '../lib/template/empty.json': readJson('src/lib/template/empty.json'),
+    '../../profile': {separator: '::'}, './string': string, './update': update,
+    './template/教学管理系统.pdma.json': readJson('src/lib/template/教学管理系统.pdma.json'),
+    './subscribe': {}, './utils': util, './event_tool': {}, './concept_logical_links': conceptLinks,
+    './quality/projectMetadata': projectMetadata, './metrics/persistence': metricPersistence,
+    './drawing_persistence': {drawingPersistence: {isSaved: () => true}},
+  });
+  return realDatasourceUtil;
+};
+
 // 每个用例一套全新环境：内存磁盘 + 内存假 fs + 真实 reducer 的迷你 store
-const setup = () => {
+const setup = (options = {}) => {
   const disk = new Map(); // 工程文件路径 → 每次保存写入的数据（克隆）列表
   const files = new Map(); // 假 fs 中的文件（旁路文件）
   const notices = [];
@@ -90,11 +143,14 @@ const setup = () => {
       if (hooks.beforeSaveResolves) await hooks.beforeSaveResolves();
       record(info, data);
     },
-    saveJsonPromiseAs: async (data) => {
+    // 与真实 saveJsonPromiseAs 一致：落盘内容经 refactor(序列化数据, 新路径) 处理
+    saveJsonPromiseAs: async (data, refactor) => {
       if (hooks.beforeSaveResolves) await hooks.beforeSaveResolves();
-      record(hooks.saveAsPath, data);
+      const text = JSON.stringify(data);
+      record(hooks.saveAsPath, JSON.parse(refactor ? refactor(text, hooks.saveAsPath) : text));
       return hooks.saveAsPath;
     },
+    readJsonPromise: async file => clone((disk.get(file) || []).slice(-1)[0]),
     getBackupAllFile: (args, cb) => cb(),
     trackProjectVersion: () => {},
     basename: (p, ext) => path.posix.basename(p, ext),
@@ -118,13 +174,15 @@ const setup = () => {
     '../../../profile': {projectSuffix: 'pdma'},
     '../../lib/template/empty': EMPTY_TEMPLATE,
     '../../../package': {version: '0.0.0-test'},
-    '../../lib/datasource_util': {reduceProject: d => d, transformationData: d => d},
+    '../../lib/datasource_util': options.realDatasourceUtil
+      ? loadRealDatasourceUtil() : {reduceProject: d => d, transformationData: d => d},
     '../../lib/cache': {setMemoryCache: () => {}},
     '../../lib/template': {},
     '../../lib/update': {compareVersion: () => 0},
     '../../lib/variable': {EDIT: 'edit', READING: 'reading'},
     '../../lib/Math': {},
     '../../lib/metadata': metadata,
+    '../../lib/metrics/linkPath': linkPath,
     '../../components': {
       Message: {warring: (opts) => notices.push(opts)},
       // 带 error 参数时拼出“文案键|原因”，便于断言提示内容
@@ -461,6 +519,55 @@ test('createProject：指标库不合并数据项目空模板，文件只含指�
   assert.equal(created.metadataId, 'UUID1');
   assert.equal(created.version, '0.0.0-test');
   assert.equal(env.files.size, 0);
+});
+
+test('readProject（真实 transformationData）：保存过的指标库可重新打开，redux 数据键集合与文件一致', async () => {
+  const env = setup({realDatasourceUtil: true});
+  const library = metricApi.createMetricsProject({name: '订单'});
+  await env.dispatch(env.actions.createProject(library, '/p', 'create'));
+  const file = env.disk.get(INFO)[0];
+  assert.equal(file.version, '0.0.0-test');
+  // 文件版本低于 3.x 时旧版迁移会全部触发；用应用真实版本号（0.5.0）复现
+  env.disk.get(INFO).push({...clone(file), version: '0.5.0'});
+  env.dispatch(env.actions.close());
+  env.dispatch(env.actions.readProject(INFO, 'open', env.getState, 'type'));
+  await flush();
+  const opened = env.getState().core.data;
+  assert.ok(opened, '打开成功进入 redux');
+  assert.deepEqual(Object.keys(opened).sort(), Object.keys(file).sort());
+  assert.deepEqual(opened, {...clone(file), version: '0.5.0'});
+  assert.equal(env.getState().core.info, INFO);
+});
+
+test('readProject（真实 transformationData）：数据项目照旧执行旧版迁移', async () => {
+  const env = setup({realDatasourceUtil: true});
+  const util = loadRealDatasourceUtil();
+  const old = {name: '订单', version: '4.0.0', profile: {dataTypeSupports: [], codeTemplates: []},
+    entities: [], views: [], dataTypeMapping: {mappings: []}};
+  assert.notDeepEqual(util.transformationData(clone(old)), old, '迁移确实改写数据项目');
+  env.disk.set(INFO, [old]);
+  env.dispatch(env.actions.readProject(INFO, 'open', env.getState, 'type'));
+  await flush();
+  assert.ok(env.getState().core.data.profile.headers, '4.1.0 迁移补上 profile.headers');
+});
+
+test('saveProject 另存为：指标库模型来源路径按新位置重算（落盘与 redux 一致）', async () => {
+  const env = setup();
+  const library = {
+    ...metricApi.createMetricsProject({name: '订单', metadataId: 'ML'}),
+    modelLinks: [{projectId: 'dp', projectName: '交易', projectFile: '交易.pdma.json',
+      path: '../data/交易.metadata.json', snapshot: {}, syncedAt: 'T'}],
+  };
+  env.hooks.saveAsPath = '/archive/2026/订单.pdma.json';
+  openProject(env, library, '/work/metrics/订单.pdma.json');
+  const result = await env.save(env.getState().core.data, true);
+  assert.equal(result.ok, true, String(result.error));
+  const saved = env.disk.get('/archive/2026/订单.pdma.json')[0];
+  assert.equal(saved.modelLinks[0].path, '../../work/data/交易.metadata.json');
+  assert.equal(env.getState().core.data.modelLinks[0].path, '../../work/data/交易.metadata.json');
+  assert.equal(env.getState().core.info, '/archive/2026/订单.pdma.json');
+  assert.equal(library.modelLinks[0].path, '../data/交易.metadata.json', '不修改入参');
+  assert.equal(env.files.size, 0, '指标库不写旁路文件');
 });
 
 test('removeProject：删除工程文件的同时删除旁路文件；旁路文件不存在不报错', async () => {

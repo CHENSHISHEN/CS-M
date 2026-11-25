@@ -1756,6 +1756,9 @@ export const getFieldBaseType = (...args) => {
 }
 
 export const transformationData = (oldDataSource) => {
+  // 指标库独立项目（module=metrics）不是数据项目：下面的旧版迁移按 version 判断，会往文件里补
+  // entities/profile 等数据项目结构（新文件 version 为应用版本，低于这些历史版本号），一律跳过
+  if (oldDataSource && oldDataSource.module === 'metrics') return oldDataSource;
   // 某些场景下需要对原始项目进行兼容 统一在此处进行转换操作
   // 1.处理remark
   let tempDataSource = {...oldDataSource};
