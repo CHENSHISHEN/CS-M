@@ -360,6 +360,99 @@ test('syncModel：新快照与其他关联的 objectId 冲突 → MODEL_ID_CONFL
   assert.equal(codesOf(result)[0], 'MODEL_ID_CONFLICT');
 });
 
+test('syncModel：字段换挂到另一实体 → 旧端点绑定 unresolved，report.changed 含字段 gid', () => {
+  const project = publishedLibrary();
+  const moving = ORDER_FIELDS.filter(field => field.id === AMOUNT)[0];
+  const next = {...dataProject(), entities: dataProject().entities.map((entity) => {
+    if (entity.id === ENTITY) return {...entity, fields: entity.fields.filter(field => field.id !== AMOUNT)};
+    return {...entity, fields: entity.fields.concat([moving])};
+  })};
+  const result = ok(api.syncModel(project, 'dp-trade', exportDoc(next), {now: 't'}));
+  assert.deepEqual(result.report.removed, []);
+  assert.ok(result.report.changed.indexOf(`Field:dp-trade:${AMOUNT}`) >= 0, JSON.stringify(result.report));
+  assert.equal(bindingOf(result.project, 'bind-proj-amount').state, 'unresolved');
+  assert.equal(bindingOf(result.project, 'bind-proj-amount').unresolved.objectId, ENTITY);
+  assert.equal(bindingOf(result.project, 'bind-proj-refund').state, 'confirmed');
+});
+
+test('syncModel：字段改 defKey（同 id）→ changed，绑定仍 confirmed、指纹状态 changed', () => {
+  const project = publishedLibrary();
+  const next = {...dataProject(), entities: dataProject().entities.map(entity => (entity.id === ENTITY
+    ? {...entity, fields: entity.fields.map(field => (field.id === AMOUNT ? {...field, defKey: 'pay_amount'} : field))}
+    : entity))};
+  const result = ok(api.syncModel(project, 'dp-trade', exportDoc(next), {now: 't'}));
+  assert.ok(result.report.changed.indexOf(`Field:dp-trade:${AMOUNT}`) >= 0);
+  const binding = bindingOf(result.project, 'bind-proj-amount');
+  assert.equal(binding.state, 'confirmed');
+  assert.equal(api.bindingFingerprintStatus(api.buildMetricsModelView(result.project), binding), 'changed');
+});
+
+test('syncModel：仅 projectName 变化 → 更新关联名称，绑定不动', () => {
+  const project = publishedLibrary();
+  const result = ok(api.syncModel(project, 'dp-trade', exportDoc({...dataProject(), name: '交易数据（新名）'}), {now: 't2'}));
+  assert.notEqual(result.project, project);
+  assert.deepEqual(result.report, {removed: [], changed: []});
+  assert.equal(result.project.modelLinks[0].projectName, '交易数据（新名）');
+  assert.equal(result.project.profile, project.profile);
+});
+
+test('buildMetricsModelView：快照中的空 defName / 字段 type 还原为 null', () => {
+  const source = {name: 'n', metadataId: 'dp-null', entities: [{id: 'e-null', defKey: 'k',
+    fields: [{id: 'f-null', defKey: 'c'}]}], logicEntities: [], conceptEntities: []};
+  const project = ok(api.linkModel(api.createMetricsProject({name: 'x', metadataId: 'ml'}),
+    exportDoc(source, null), 'n.metadata.json')).project;
+  const entity = api.buildMetricsModelView(project).entities[0];
+  assert.equal(entity.defName, null);
+  assert.equal(entity.fields[0].defName, null);
+  assert.equal(entity.fields[0].type, null);
+  assert.equal(entity.fields[0].defKey, 'c');
+});
+
+// ---- relinkModel ----
+test('relinkModel：工程移动/改名（同内容）→ 关联路径与工程文件名更新，绑定全部保留', () => {
+  const project = publishedLibrary();
+  const moved = exportDoc(dataProject(), '交易数据-改名.pdma.json');
+  // 普通同步因工程文件名不符拒绝
+  assert.equal(api.syncModel(project, 'dp-trade', moved, {now: 't'}).errors[0].code, 'LINK_IDENTITY_MISMATCH');
+  const result = ok(api.relinkModel(project, 'dp-trade', moved, '../moved/交易数据-改名.metadata.json', {now: 't3'}));
+  assert.deepEqual(result.report, {removed: [], changed: []});
+  const link = result.project.modelLinks[0];
+  assert.equal(link.path, '../moved/交易数据-改名.metadata.json');
+  assert.equal(link.projectFile, '交易数据-改名.pdma.json');
+  assert.equal(link.syncedAt, 't3');
+  assert.equal(bindingOf(result.project, 'bind-proj-amount').state, 'confirmed');
+  assert.equal(bindingOf(result.project, 'bind-proj-refund').state, 'confirmed');
+  // 重新定位后按新工程文件名正常同步
+  ok(api.syncModel(result.project, 'dp-trade',
+    exportDoc(withoutField(dataProject(), ENTITY, 'field-channel'), '交易数据-改名.pdma.json'), {now: 't4'}));
+});
+
+test('relinkModel：新位置模型删了一个字段 → 只有该字段绑定 unresolved', () => {
+  const project = publishedLibrary();
+  const result = ok(api.relinkModel(project, 'dp-trade',
+    exportDoc(withoutField(dataProject(), ENTITY, AMOUNT), '新.pdma.json'), 'new.metadata.json', {now: 't'}));
+  assert.deepEqual(result.report.removed, [`Field:dp-trade:${AMOUNT}`]);
+  assert.equal(bindingOf(result.project, 'bind-proj-amount').state, 'unresolved');
+  assert.equal(bindingOf(result.project, 'bind-proj-refund').state, 'confirmed');
+});
+
+test('relinkModel：projectId 不符 / 未关联 / 格式无效 / 与其他关联冲突 → 拒绝，project 不变', () => {
+  const project = ok(api.linkModel(publishedLibrary(), exportDoc(otherProject(), null), 'user.metadata.json')).project;
+  const foreign = api.relinkModel(project, 'dp-trade', exportDoc(otherProject()), 'x.metadata.json', {now: 't'});
+  assert.equal(foreign.ok, false);
+  assert.deepEqual(codesOf(foreign), ['LINK_IDENTITY_MISMATCH']);
+  const missing = api.relinkModel(project, 'dp-none', exportDoc(dataProject()), 'x.metadata.json', {now: 't'});
+  assert.deepEqual(codesOf(missing), ['MODEL_LINK_NOT_FOUND']);
+  const invalid = api.relinkModel(project, 'dp-trade', {}, 'x.metadata.json', {now: 't'});
+  assert.equal(invalid.ok, false);
+  assert.equal(codesOf(invalid)[0], 'UNSUPPORTED_FORMAT_VERSION');
+  const next = {...otherProject(), entities: otherProject().entities.concat([{id: ENTITY, defKey: 'dup', fields: []}])};
+  const conflict = api.relinkModel(project, 'dp-user', exportDoc(next, 'u.pdma.json'), 'u.metadata.json', {now: 't'});
+  assert.equal(codesOf(conflict)[0], 'MODEL_ID_CONFLICT');
+  assert.equal(project.modelLinks[0].path, '../data/交易数据.metadata.json');
+  assert.equal(bindingOf(project, 'bind-proj-amount').state, 'confirmed');
+});
+
 // ---- unlinkModel ----
 test('unlinkModel：移除关联，引用该模型的绑定全部 unresolved', () => {
   const project = publishedLibrary();

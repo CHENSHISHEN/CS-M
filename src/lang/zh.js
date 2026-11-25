@@ -2251,7 +2251,7 @@ codeKeepHint: '已确认代码保持不变：',
             modelAlreadyLinked: '该数据项目已关联（{projectId}）；复制出来的工程带着同一个元数据 ID，不能重复关联',
             modelIdConflict: '模型对象 ID 与已关联项目（{projectId}）冲突：{ref}；多为复制工程后未重新生成 ID',
             modelLinkNotFound: '未关联该数据项目：{projectId}',
-            linkIdentityMismatch: '元数据文件不属于已关联的数据项目（{projectId}）；工程可能已被移动、改名或覆盖，请重新关联',
+            linkIdentityMismatch: '元数据文件与已关联的数据项目（{projectId}）不符；如果工程已被移动或改名，请用“重新定位模型来源”选择新位置的元数据文件，仍存在的模型对象上的绑定会保留',
         },
     },
     metadata: {

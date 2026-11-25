@@ -2251,7 +2251,7 @@ projectTemplate: {
             modelAlreadyLinked: 'This data project is already linked ({projectId}); a copied project file carries the same metadata ID and cannot be linked twice',
             modelIdConflict: 'Model object ID conflicts with linked project ({projectId}): {ref}; usually a copied project whose IDs were not regenerated',
             modelLinkNotFound: 'This data project is not linked: {projectId}',
-            linkIdentityMismatch: 'The metadata file does not belong to the linked data project ({projectId}); the project may have been moved, renamed or overwritten. Link it again',
+            linkIdentityMismatch: 'The metadata file does not match the linked data project ({projectId}); if the project was moved or renamed, use "Relocate model source" to pick the metadata file at its new location. Bindings on objects that still exist are kept',
         },
     },
     metadata: {

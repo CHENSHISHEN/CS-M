@@ -6,7 +6,7 @@
 // - 现有指标 API 需要的 source 由 buildMetricsModelView 临时拼出（entities/logicEntities/conceptEntities），
 //   写回只经 mergeMetricsView 取 profile.metricPlatform，模型集合绝不落进指标库文件；
 // - 绑定的 modelRef 不带 projectId：关联时拒绝与已关联快照 objectId 冲突的模型（MODEL_ID_CONFLICT），
-//   因此删除/取消关联时可按旧快照的 objectId 定位绑定；失效一律走 markMetricBindingsUnresolved
+//   因此删除/取消关联时可按旧快照的 objectId 定位绑定；数据项目移动/改名后用 relinkModel 重新定位来源（绑定保留）；失效一律走 markMetricBindingsUnresolved
 //   （原因沿用 ENDPOINT_MISSING），从不自动复活（恢复须显式 restoreMetricBinding）。
 // 约定同 M1：不修改入参；写操作返回 {ok:true, project, ...} 或 {ok:false, errors:[metricError]}；
 // 构建链不识别空值合并运算符，使用 == null 风格。
@@ -71,7 +71,10 @@ export const createMetricsProject = (input) => {
 
 // ---- 模型视图 ----
 // 快照 → 三层集合：id=objectId、defKey=name、defName=label；字段 type=dataType，按 position 排序；
-// 物理表 logicalEntityId 由 derivedFrom（物理 → 逻辑）还原。实体按集合分组后按 defKey、id 稳定排序（不按 gid）。
+// 物理表 logicalEntityId 由 derivedFrom（物理 → 逻辑）还原；defName / 字段 type 为空串时还原为 null。实体按集合分组后按 defKey、id 稳定排序（不按 gid）。
+// 导出时 null 会被写成 ''，还原为 null，让依赖 null 的回退（如 lineage 显示名回退到 defKey）照常工作；
+// 原值本就是 '' 的情形无法区分，一并按 null 处理
+const emptyToNull = value => (value == null || value === '' ? null : value);
 const entitiesOfSnapshot = (snapshot, pools) => {
   const objects = snapshotObjects(snapshot);
   const entityByGid = Object.create(null);
@@ -98,8 +101,9 @@ const entitiesOfSnapshot = (snapshot, pools) => {
     const fields = (fieldsByParent[gid] || [])
       .slice()
       .sort((a, b) => (position(a) - position(b)) || (a.index - b.index))
-      .map(({object}) => ({id: object.objectId, defKey: object.name, defName: object.label, type: object.dataType}));
-    const restored = {id: entity.objectId, defKey: entity.name, defName: entity.label};
+      .map(({object}) => ({id: object.objectId, defKey: object.name,
+        defName: emptyToNull(object.label), type: emptyToNull(object.dataType)}));
+    const restored = {id: entity.objectId, defKey: entity.name, defName: emptyToNull(entity.label)};
     if (logicalOf[gid] != null) restored.logicalEntityId = logicalOf[gid];
     restored.fields = fields;
     pools[collectionOfLayer(entity.layer)].push(restored);
@@ -220,27 +224,29 @@ const markAll = (project, queries, at) => {
 const notLinkedError = projectId => projectError('MODEL_LINK_NOT_FOUND', 'projectId',
   'metric.error.modelLinkNotFound', `model project is not linked: ${projectId}`, {projectId});
 
-export const syncModel = (project, projectId, newDoc, options) => {
+// 用新快照替换关联快照（syncModel / relinkModel 共用；调用方已完成校验与身份核对）：
+// - 内容（contentHash）与名称均未变且关联元数据不变 → 原样返回 project（空操作）；
+// - 内容未变 → 只更新关联元数据（名称、路径、工程文件名、同步时间），绑定不动；
+// - 内容变化 → 先查与其他关联的 objectId 冲突，再生成 report、标记失效、替换快照。
+// linkPatch 为要更新的关联元数据（path / projectFile）。
+const applySnapshot = (project, link, newDoc, linkPatch, now) => {
   const fail = errors => ({ok: false, errors, report: emptyReport()});
   const links = linksOf(project);
-  const link = links.filter(item => item.projectId === projectId)[0];
-  if (link == null) return fail([notLinkedError(projectId)]);
-  const validation = validateMetadataDoc(newDoc);
-  if (!validation.ok) return fail(docErrors(validation));
-  // 身份核对：旁路文件可能是孤儿或被其他工程覆盖（projectId / 工程文件名不符即拒绝）
-  const docFile = newDoc.meta.projectFile == null ? null : newDoc.meta.projectFile;
-  if (newDoc.meta.projectId !== projectId || (link.projectFile != null && docFile !== link.projectFile)) {
-    return fail([projectError('LINK_IDENTITY_MISMATCH', 'doc.meta',
-      'metric.error.linkIdentityMismatch',
-      `metadata document does not belong to linked project ${projectId}`,
-      {projectId, actualProjectId: newDoc.meta.projectId, projectFile: link.projectFile, actualProjectFile: docFile})]);
-  }
+  const conflict = conflictOf(links, newDoc, link.projectId);
+  if (conflict != null) return fail([conflictError(conflict)]);
+  const projectName = newDoc.meta.projectName == null ? link.projectName : newDoc.meta.projectName;
+  const nextLink = {...link, ...linkPatch, projectName, snapshot: cloneDoc(newDoc), syncedAt: now};
+  const replaceLink = target => ({
+    ...target,
+    modelLinks: listOf(target.modelLinks).map(item => (item === link ? nextLink : item)),
+  });
   const oldMeta = isPlainObject(link.snapshot) && isPlainObject(link.snapshot.meta) ? link.snapshot.meta : {};
   if (oldMeta.contentHash != null && oldMeta.contentHash === newDoc.meta.contentHash) {
-    return {ok: true, project, report: emptyReport()};
+    const metaUnchanged = projectName === link.projectName
+      && Object.keys(linkPatch).every(key => linkPatch[key] === link[key]);
+    if (metaUnchanged) return {ok: true, project, report: emptyReport()};
+    return {ok: true, project: replaceLink(project), report: emptyReport()};
   }
-  const conflict = conflictOf(links, newDoc, projectId);
-  if (conflict != null) return fail([conflictError(conflict)]);
 
   // 报告：按 gid 比较（旧有新无 → removed；指纹不同或挂接位置/层次变化 → changed）
   const newByGid = Object.create(null);
@@ -268,25 +274,48 @@ export const syncModel = (project, projectId, newDoc, options) => {
     if (after.fields[key] != null || after.entities[field.entityKey] == null) return;
     queries.push({collection: field.collection, objectId: field.objectId, fieldId: field.fieldId});
   });
-  const opts = options == null ? {} : options;
-  const now = opts.now == null ? null : opts.now;
   const marked = markAll(project, queries, now);
   if (!marked.ok) return fail(marked.errors);
-  const nextLink = {
-    ...link,
-    projectName: newDoc.meta.projectName == null ? link.projectName : newDoc.meta.projectName,
-    projectFile: link.projectFile == null ? docFile : link.projectFile,
-    snapshot: cloneDoc(newDoc),
-    syncedAt: now,
-  };
-  return {
-    ok: true,
-    project: {
-      ...marked.project,
-      modelLinks: listOf(marked.project.modelLinks).map(item => (item === link ? nextLink : item)),
-    },
-    report,
-  };
+  return {ok: true, project: replaceLink(marked.project), report};
+};
+
+const identityError = (projectId, link, doc, docFile) => projectError('LINK_IDENTITY_MISMATCH', 'doc.meta',
+  'metric.error.linkIdentityMismatch',
+  `metadata document does not belong to linked project ${projectId}`,
+  {projectId, actualProjectId: doc.meta.projectId, projectFile: link.projectFile, actualProjectFile: docFile});
+
+export const syncModel = (project, projectId, newDoc, options) => {
+  const fail = errors => ({ok: false, errors, report: emptyReport()});
+  const link = linksOf(project).filter(item => item.projectId === projectId)[0];
+  if (link == null) return fail([notLinkedError(projectId)]);
+  const validation = validateMetadataDoc(newDoc);
+  if (!validation.ok) return fail(docErrors(validation));
+  // 身份核对：旁路文件可能是孤儿或被其他工程覆盖（projectId / 工程文件名不符即拒绝）；
+  // 工程确实被移动或改名时走 relinkModel（重新定位模型来源）
+  const docFile = newDoc.meta.projectFile == null ? null : newDoc.meta.projectFile;
+  if (newDoc.meta.projectId !== projectId || (link.projectFile != null && docFile !== link.projectFile)) {
+    return fail([identityError(projectId, link, newDoc, docFile)]);
+  }
+  const opts = options == null ? {} : options;
+  // 旧关联未记录工程文件名时补上
+  const linkPatch = link.projectFile == null ? {projectFile: docFile} : {};
+  return applySnapshot(project, link, newDoc, linkPatch, opts.now == null ? null : opts.now);
+};
+
+// 重新定位模型来源：数据项目被移动或改名后，用户选择新位置的元数据文件。
+// 只要求 projectId 与关联一致（不核对工程文件名），更新 path / projectFile / projectName，
+// 其余同 syncModel：只有真正消失的端点失效；内容相同则只更新关联元数据，绑定不动。
+export const relinkModel = (project, projectId, doc, path, options) => {
+  const fail = errors => ({ok: false, errors, report: emptyReport()});
+  const link = linksOf(project).filter(item => item.projectId === projectId)[0];
+  if (link == null) return fail([notLinkedError(projectId)]);
+  const validation = validateMetadataDoc(doc);
+  if (!validation.ok) return fail(docErrors(validation));
+  const docFile = doc.meta.projectFile == null ? null : doc.meta.projectFile;
+  if (doc.meta.projectId !== projectId) return fail([identityError(projectId, link, doc, docFile)]);
+  if (typeof path !== 'string' || path === '') return fail([missingFieldError('link', 'path')]);
+  const opts = options == null ? {} : options;
+  return applySnapshot(project, link, doc, {path, projectFile: docFile}, opts.now == null ? null : opts.now);
 };
 
 // 取消关联：该模型快照内全部实体上的绑定标记 unresolved 后移除关联。
