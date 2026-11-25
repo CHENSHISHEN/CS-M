@@ -7,7 +7,8 @@
 // - Field 带 parentGid 与 dataType（字段 type）；
 // - contains：实体→字段；derivedFrom：物理表→逻辑实体（logicalEntityId）、逻辑实体→概念实体（仅有效的概念-逻辑关联）；
 // - fingerprint 只覆盖对象自身语义字段（不含时间戳）；实体指纹含字段 ID 列表及各字段指纹，
-//   故字段内容变化会传导到所在实体；meta.contentHash 覆盖 objects + relations。
+//   故字段内容变化会传导到所在实体（字段顺序属语义，计入实体指纹）；meta.contentHash 覆盖 objects + relations；
+// - objects 按 gid、relations 按 type|from|to 排序，实体/关联在数组中的顺序变化不改变 contentHash。
 // 注：构建链不识别 ??，使用 == null 风格。
 
 import {makeGlobalId, parseGlobalId} from './globalId';
@@ -20,7 +21,7 @@ const ENTITY = 'Entity';
 const FIELD = 'Field';
 const OBJECT_TYPES = [ENTITY, FIELD];
 
-// 实体集合与层次的固定顺序（决定导出顺序，保证同输入同输出）
+// 实体集合与层次（输出最终按 gid / 关系键排序，与此处及输入数组顺序无关）
 const LAYERS = [
   {key: 'conceptEntities', layer: 'concept'},
   {key: 'logicEntities', layer: 'logic'},
@@ -76,21 +77,31 @@ const exportEntity = (projectId, layer, entity) => {
   return {object, fields};
 };
 
+// 稳定排序键：对象按 gid，关系按 type|from|to（与输入数组顺序无关，保证 contentHash 稳定）
+const compareText = (a, b) => (a < b ? -1 : (a > b ? 1 : 0));
+const relationKey = relation => `${relation.type}|${relation.from}|${relation.to}`;
+
 export const exportModelMetadata = (dataSource, options) => {
   const projectId = dataSource == null ? null : dataSource.metadataId;
-  if (typeof projectId !== 'string' || projectId === '') {
+  // 缺失、空串或含 ':'（不能作为全局 ID 段）一律视为缺 metadataId
+  if (!isUsableId(projectId)) {
     throw new Error('METADATA_ID_REQUIRED');
   }
   const generatedAt = options == null || options.generatedAt == null ? null : options.generatedAt;
   const objects = [];
   const relations = [];
   // 各层实体 id → gid，用于 derivedFrom 端点存在性判断
-  const gidsByLayer = {concept: {}, logic: {}, physical: {}};
+  const gidsByLayer = {concept: Object.create(null), logic: Object.create(null), physical: Object.create(null)};
   const physicalEntities = [];
+  // 去掉 null 元素后的实体集合（概念-逻辑关联有效性判断也基于该清洗后的源，避免对 null 取 id）
+  const cleaned = {};
+  LAYERS.forEach(({key}) => {
+    cleaned[key] = listOf(dataSource[key]).filter(entity => entity != null);
+  });
 
   LAYERS.forEach(({key, layer}) => {
-    listOf(dataSource[key])
-      .filter(entity => entity != null && isUsableId(entity.id))
+    cleaned[key]
+      .filter(entity => isUsableId(entity.id))
       .forEach((entity) => {
         const {object, fields} = exportEntity(projectId, layer, entity);
         objects.push(object);
@@ -103,9 +114,9 @@ export const exportModelMetadata = (dataSource, options) => {
       });
   });
 
-  const derivedKeys = {};
+  const derivedKeys = Object.create(null);
   const addDerived = (from, to) => {
-    if (from == null || to == null) return;
+    if (from == null || to == null || from === to) return; // 端点缺失或自环跳过
     const pairKey = `${from}|${to}`;
     if (derivedKeys[pairKey]) return;
     derivedKeys[pairKey] = true;
@@ -119,11 +130,19 @@ export const exportModelMetadata = (dataSource, options) => {
   });
 
   // 逻辑实体 → 概念实体：仅有效的概念-逻辑关联
-  readConceptLogicalLinks(dataSource)
-    .filter(link => isLinkEffective(dataSource, link))
+  const linkSource = {
+    ...dataSource,
+    conceptEntities: cleaned.conceptEntities,
+    logicEntities: cleaned.logicEntities,
+  };
+  listOf(readConceptLogicalLinks(dataSource))
+    .filter(link => link != null && isLinkEffective(linkSource, link))
     .forEach((link) => {
       addDerived(gidsByLayer.logic[link.logicalEntityId], gidsByLayer.concept[link.conceptEntityId]);
     });
+
+  objects.sort((a, b) => compareText(a.gid, b.gid));
+  relations.sort((a, b) => compareText(relationKey(a), relationKey(b)));
 
   return {
     meta: {

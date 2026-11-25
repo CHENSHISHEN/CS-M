@@ -82,9 +82,10 @@ test('导出对象数与关系数精确', () => {
   assert.equal(doc.relations.length, 7);
   assert.equal(doc.relations.filter(r => r.type === 'contains').length, 5);
   const derived = doc.relations.filter(r => r.type === 'derivedFrom');
+  // 关系按 type|from|to 排序
   assert.deepEqual(derived, [
-    {type: 'derivedFrom', from: 'Entity:proj1:p1', to: 'Entity:proj1:l1'},
     {type: 'derivedFrom', from: 'Entity:proj1:l1', to: 'Entity:proj1:c1'},
+    {type: 'derivedFrom', from: 'Entity:proj1:p1', to: 'Entity:proj1:l1'},
   ]);
 });
 
@@ -141,12 +142,69 @@ test('改一个字段的 type 只改变该字段与所在实体的 fingerprint',
   assert.notEqual(before.meta.contentHash, after.meta.contentHash);
 });
 
+test('objects 按 gid、relations 按 type|from|to 排序', () => {
+  const doc = exportModelMetadata(makeProject(), {generatedAt: 'T1'});
+  const gids = doc.objects.map(o => o.gid);
+  assert.deepEqual(gids, gids.slice().sort());
+  const keys = doc.relations.map(r => `${r.type}|${r.from}|${r.to}`);
+  assert.deepEqual(keys, keys.slice().sort());
+});
+
+test('实体与关联数组顺序不同 → objects/relations/contentHash 相同', () => {
+  const base = makeProject();
+  base.entities.push({id: 'p3', defKey: 'dim_region', defName: '地区维表', logicalEntityId: 'l2',
+    fields: [{id: 'pf3', defKey: 'region_id', defName: '地区ID', type: 'BIGINT'}]});
+  base.logicEntities.push({id: 'l2', defKey: 'region_l', defName: '地区逻辑', fields: []});
+  base.conceptEntities.push({id: 'c2', defKey: 'region', defName: '地区', fields: []});
+  base.profile.modelCatalog.conceptLogicalLinks.push(
+    {id: 'k3', conceptEntityId: 'c2', logicalEntityId: 'l2'});
+  const reordered = clone(base);
+  reordered.entities.reverse();
+  reordered.logicEntities.reverse();
+  reordered.conceptEntities.reverse();
+  reordered.profile.modelCatalog.conceptLogicalLinks.reverse();
+  const a = exportModelMetadata(base, {generatedAt: 'T1'});
+  const b = exportModelMetadata(reordered, {generatedAt: 'T2'});
+  assert.deepEqual(a.objects, b.objects);
+  assert.deepEqual(a.relations, b.relations);
+  assert.equal(a.meta.contentHash, b.meta.contentHash);
+});
+
+test('实体内字段顺序变化改变该实体 fingerprint', () => {
+  const before = exportModelMetadata(makeProject(), {generatedAt: 'T1'});
+  const changed = makeProject();
+  changed.entities[0].fields.reverse();
+  const after = exportModelMetadata(changed, {generatedAt: 'T1'});
+  const b = byGid(before);
+  const a = byGid(after);
+  const diff = Object.keys(b).filter(gid => b[gid].fingerprint !== a[gid].fingerprint);
+  assert.deepEqual(diff, ['Entity:proj1:p1']);
+});
+
+test('自环 derivedFrom 跳过（物理表与逻辑实体同 id）', () => {
+  const project = makeProject();
+  project.entities.push({id: 'l1', defKey: 'same_id', defName: '同号', logicalEntityId: 'l1'});
+  const doc = exportModelMetadata(project, {generatedAt: 'T1'});
+  assert.equal(doc.relations.some(r => r.from === r.to), false);
+});
+
 test('缺 metadataId 抛 METADATA_ID_REQUIRED', () => {
   const project = makeProject();
   delete project.metadataId;
   assert.throws(() => exportModelMetadata(project, {generatedAt: 'T1'}),
     {message: 'METADATA_ID_REQUIRED'});
   assert.throws(() => exportModelMetadata(null, {generatedAt: 'T1'}),
+    {message: 'METADATA_ID_REQUIRED'});
+  const empty = makeProject();
+  empty.metadataId = '';
+  assert.throws(() => exportModelMetadata(empty, {generatedAt: 'T1'}),
+    {message: 'METADATA_ID_REQUIRED'});
+});
+
+test('metadataId 含 \':\' 抛 METADATA_ID_REQUIRED', () => {
+  const project = makeProject();
+  project.metadataId = 'a:b';
+  assert.throws(() => exportModelMetadata(project, {generatedAt: 'T1'}),
     {message: 'METADATA_ID_REQUIRED'});
 });
 
@@ -166,6 +224,34 @@ test('null 实体、无 fields 的实体、null 字段不抛', () => {
   const bare = exportModelMetadata({metadataId: 'proj2'}, {generatedAt: 'T1'});
   assert.deepEqual(bare.objects, []);
   assert.deepEqual(bare.relations, []);
+});
+
+test('概念层含 null 元素且存在关联时不抛，有效边照常导出', () => {
+  const project = makeProject();
+  project.conceptEntities.unshift(null);
+  const doc = exportModelMetadata(project, {generatedAt: 'T1'});
+  assert.ok(doc.relations.some(r => r.type === 'derivedFrom'
+    && r.from === 'Entity:proj1:l1' && r.to === 'Entity:proj1:c1'));
+  assert.equal(validateMetadataDoc(doc).ok, true);
+});
+
+test('逻辑层含 null 元素且存在关联时不抛，有效边照常导出', () => {
+  const project = makeProject();
+  project.logicEntities.unshift(null);
+  const doc = exportModelMetadata(project, {generatedAt: 'T1'});
+  assert.equal(doc.relations.filter(r => r.type === 'derivedFrom').length, 2);
+  assert.equal(validateMetadataDoc(doc).ok, true);
+});
+
+test('conceptLogicalLinks 非数组或含 null 元素时不抛', () => {
+  const project = makeProject();
+  project.profile.modelCatalog.conceptLogicalLinks = {};
+  const doc = exportModelMetadata(project, {generatedAt: 'T1'});
+  assert.equal(doc.relations.filter(r => r.type === 'derivedFrom').length, 1);
+  const withNull = makeProject();
+  withNull.profile.modelCatalog.conceptLogicalLinks.unshift(null);
+  const doc2 = exportModelMetadata(withNull, {generatedAt: 'T1'});
+  assert.equal(doc2.relations.filter(r => r.type === 'derivedFrom').length, 2);
 });
 
 test('物理表 logicalEntityId 指向不存在的逻辑实体时不导出 derivedFrom', () => {
