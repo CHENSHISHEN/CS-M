@@ -1238,7 +1238,8 @@ export const WorkbenchRail = React.memo(({currentPrefix, mode, menuType, module,
     <div className={`${currentPrefix}-wb-rail-group`}>
       {getWorkbenchPrimaryNavs(module).map(renderNav)}
     </div>
-    <div className={`${currentPrefix}-wb-rail-group ${currentPrefix}-wb-rail-secondary`}>
+    {/* F.2：指标库独立项目只有指标入口，不显示类型设置/规则检查等次级导航 */}
+    {module === 'metrics' ? null : <div className={`${currentPrefix}-wb-rail-group ${currentPrefix}-wb-rail-secondary`}>
       {getWorkbenchSecondaryNavs().map(renderNav)}
       <button
         key={WORKBENCH_RESERVED_EXTENSION.id}
@@ -1251,7 +1252,7 @@ export const WorkbenchRail = React.memo(({currentPrefix, mode, menuType, module,
         <Icon type={WORKBENCH_RESERVED_EXTENSION.icon}/>
         <span><FormatMessage id={`workbench.domain.${WORKBENCH_RESERVED_EXTENSION.id}`}/></span>
       </button>
-    </div>
+    </div>}
   </nav>;
 });
 

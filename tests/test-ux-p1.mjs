@@ -17,10 +17,10 @@ function ok(name, fn) {
 }
 
 // ---- UX-03:新建项目只列出可独立创建项目的模块 ----
-ok('getProjectCreatableModules 恰为 data/business/drawing 且保持注册顺序', () => {
+ok('getProjectCreatableModules 恰为 data/business/drawing/metric 且保持注册顺序(指标库可独立创建)', () => {
   assert.deepEqual(
     moduleRegistry.getProjectCreatableModules().map(m => m.id),
-    ['data-modeling', 'business-modeling', 'drawing-platform'],
+    ['data-modeling', 'business-modeling', 'drawing-platform', 'metric-platform'],
   );
 });
 ok('getModules 仍包含 metric-platform(首页不受影响)', () => {

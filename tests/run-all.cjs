@@ -65,6 +65,7 @@ const TESTS = [
   {file: 'tests/test-drawing-persistence.cjs'},
   {file: 'tests/test-forward-errors.mjs'},
   {file: 'tests/test-onboarding.mjs'},
+  {file: 'tests/test-metrics-project-ui.mjs'},
   {file: 'tests/test-docs-claims.cjs'},
   // gui-smoke.cjs 不纳入: 需要 playwright + Electron
 ];

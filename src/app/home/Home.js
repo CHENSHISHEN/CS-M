@@ -109,7 +109,6 @@ export default React.memo(({
   renameProject,
   updateHistory,
   deleteProject,
-  openMetricsProject,
   lang,
   config,
 }) => {
@@ -219,20 +218,6 @@ export default React.memo(({
   };
 
   const handleModuleAction = (mod) => {
-    // M5B 指标平台真实入口：与数据建模共享同一项目（module 保持 data，不创建
-    // 第二份指标文件）。从最近数据项目或系统文件选择进入同一数据项目，打开成功
-    // 后由 Main 消费一次性意图直达指标工作台；取消不跳任何模块。
-    if (mod.sharedProject) {
-      if (!openMetricsProject) {
-        Modal.info({
-          title: FormatMessage.string({ id: mod.nameKey }),
-          message: FormatMessage.string({ id: 'home.metricPlatformEntry' }),
-        });
-        return;
-      }
-      openMetricsPicker();
-      return;
-    }
     if (mod.isReady) {
       openCreateModal(mod.id);
     } else {
@@ -241,70 +226,6 @@ export default React.memo(({
         message: `${FormatMessage.string({ id: mod.nameKey })}: ${FormatMessage.string({ id: 'home.underDevTip' })}`,
       });
     }
-  };
-
-  // 指标平台项目选择：最近数据项目（module=data 或旧项目无 module）+ 系统文件选择；
-  // 业务/画图项目不出现在候选中（入口只共享数据项目），误选由 Main 明确提示
-  const openMetricsPicker = () => {
-    let modal = null;
-    const dataProjects = (config?.data[0]?.projectHistories || [])
-      .filter(p => (p.module || 'data') === 'data');
-    const pick = (project) => {
-      modal && modal.close();
-      openMetricsProject(project ? project.path : undefined);
-    };
-    modal = openModal(
-      <div className='chiner-home-metrics-picker' data-testid='home-metrics-picker'>
-        <p className='chiner-home-metrics-picker-desc'>
-          <FormatMessage id='home.metricPickerDesc'/>
-        </p>
-        {dataProjects.length === 0 ? <p className='chiner-home-metrics-picker-empty'>
-          <FormatMessage id='home.metricPickerEmpty'/>
-        </p> : <ul className='chiner-home-metrics-picker-list'
-          data-testid='home-metrics-picker-list'>
-          {dataProjects.slice(0, 8).map(p => <li key={p.path}>
-            <button
-              type='button'
-              className='chiner-home-metrics-picker-item'
-              data-testid='home-metrics-picker-item'
-              title={p.path}
-              onClick={() => pick(p)}
-            >
-              <span className='chiner-home-metrics-picker-name'>{p.name}</span>
-              <span className='chiner-home-metrics-picker-path'>{p.path}</span>
-            </button>
-          </li>)}
-        </ul>}
-        {/*
-          M5B-R1：picker 浏览/取消改本地原生 button（通用 Button 实际渲染 span，
-          不透传 data-testid/aria，键盘与 DOM 契约不成立）；蓝白样式/焦点态见
-          home/style/index.less，全局 Button 组件不动
-        */}
-        <button
-          type='button'
-          className='chiner-home-metrics-picker-browse'
-          data-testid='home-metrics-picker-browse'
-          onClick={() => pick(null)}
-        >
-          <Icon type='fa-folder-open' />
-          <FormatMessage id='home.metricPickerBrowse'/>
-        </button>
-      </div>,
-      {
-        title: FormatMessage.string({id: 'home.metricPickerTitle'}),
-        buttons: [
-          <button
-            type='button'
-            key='cancel'
-            className='chiner-home-metrics-picker-cancel'
-            data-testid='home-metrics-picker-cancel'
-            onClick={() => modal && modal.close()}
-          >
-            <FormatMessage id='button.cancel'/>
-          </button>,
-        ],
-      }
-    );
   };
 
   const handleTemplateFeatureClick = (type) => {
@@ -574,7 +495,16 @@ export default React.memo(({
                               <FormatMessage id={m.actionKey} />
                               {!m.isReady && ' (开发中)'}
                             </Button>
-                            {!m.sharedProject && (m.isReady ? (
+                            {m.id === MODULE_IDS.METRICS ? (
+                              // 指标库：主按钮新建，此处经系统文件选择打开已有指标库
+                              <span
+                                className='card-template-link'
+                                data-testid='home-open-metrics'
+                                onClick={() => importProject()}
+                              >
+                                <FormatMessage id='home.openMetrics' />
+                              </span>
+                            ) : (m.isReady ? (
                               <span
                                 className='card-template-link'
                                 onClick={() => handleTemplateFeatureClick(m.key)}

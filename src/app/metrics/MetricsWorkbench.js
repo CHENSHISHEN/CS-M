@@ -8,6 +8,7 @@ import DepartmentPage from './DepartmentPage';
 import VersionsPage from './VersionsPage';
 import BindingsPage from './BindingsPage';
 import LineagePage from './LineagePage';
+import ModelLinksPage from './ModelLinksPage';
 
 // 指标平台 M2/M3B/M4B/M5A 工作台外壳：208px 浅蓝二级导航 + 全宽页面区。
 // - 与数据建模共享同一项目（module=data 身份不变），不建立第二份指标项目；
@@ -17,6 +18,8 @@ import LineagePage from './LineagePage';
 //   经 onDirtyChange 上报，同一时刻只有一个活动页在报告（切页即卸载）；
 // - openRequest（宿主 main 的指标定位事件）：只接受指标目标——定义（含从字段
 //   预填的原子草案）、模型关联详情或血缘焦点；切换走同一脏守卫，切回不丢已存状态。
+// - modelLinks（F.2，仅指标库独立项目）：{project, getProject, updateProject, projectPath, host}，
+//   增加“模型来源”导航项；未关联任何数据项目时默认进入该页。
 
 import './style/index.less';
 
@@ -40,10 +43,20 @@ const NAV_GROUPS = [
   },
 ];
 
+// 指标库独立项目的“模型来源”导航组
+const MODEL_LINKS_GROUP = {
+  groupKey: 'metrics.nav.sources',
+  items: [{id: 'links', titleKey: 'metrics.nav.links', countKey: 'links'}],
+};
+const linksOf = modelLinks => (modelLinks && modelLinks.project
+  && Array.isArray(modelLinks.project.modelLinks) ? modelLinks.project.modelLinks : []);
+
 const MetricsWorkbench = React.forwardRef(({source, getDataSource, updateDataSource,
                                              readOnly, projectDirty, openRequest,
-                                             onOpenModel}, _ref) => {
-  const [page, setPage] = useState('catalog');
+                                             onOpenModel, modelLinks}, _ref) => {
+  const [page, setPage] = useState(() => (modelLinks && linksOf(modelLinks).length === 0
+    ? 'links' : 'catalog'));
+  const navGroups = modelLinks ? [MODEL_LINKS_GROUP].concat(NAV_GROUPS) : NAV_GROUPS;
   const [focus, setFocus] = useState(null); // {definitionId,revisionId,mode,kind,prefill,nonce}
   const [bindingFocus, setBindingFocus] = useState(null); // {definitionId,revisionId,nonce}
   const [lineageFocus, setLineageFocus] = useState(null); // {definitionId,revisionId,nonce}
@@ -65,7 +78,8 @@ const MetricsWorkbench = React.forwardRef(({source, getDataSource, updateDataSou
     versions: (store.revisions || []).length,
     // 只计生效/建议绑定：released 属历史，unresolved 已失效（MET-12）
     bindings: metricApi.countActiveMetricBindings(source),
-  }), [store, source]);
+    links: linksOf(modelLinks).length,
+  }), [store, source, modelLinks]);
 
   // 活动页脏上报（M3B 泛化）：定义/字典/部门建立表单都经同一 onDirtyChange 写入
   // dirtyRef；同一时刻只有当前挂载页在报告，切页即卸载、不再重复上报
@@ -220,7 +234,7 @@ const MetricsWorkbench = React.forwardRef(({source, getDataSource, updateDataSou
       <div className='chiner-metrics-nav-title'>
         <FormatMessage id='metrics.nav.title'/>
       </div>
-      {NAV_GROUPS.map(group => <div key={group.groupKey} className='chiner-metrics-nav-group'>
+      {navGroups.map(group => <div key={group.groupKey} className='chiner-metrics-nav-group'>
         <div className='chiner-metrics-nav-group-label'>
           <FormatMessage id={group.groupKey}/>
         </div>
@@ -241,11 +255,11 @@ const MetricsWorkbench = React.forwardRef(({source, getDataSource, updateDataSou
       </div>)}
       <div className='chiner-metrics-nav-foot'>
         <div className='chiner-metrics-nav-foot-lines'>
-          <span><FormatMessage id='metrics.nav.sharedMeta1'/></span>
-          <span><FormatMessage id='metrics.nav.sharedMeta2'/></span>
+          <span><FormatMessage id={modelLinks ? 'metrics.nav.libraryMeta1' : 'metrics.nav.sharedMeta1'}/></span>
+          <span><FormatMessage id={modelLinks ? 'metrics.nav.libraryMeta2' : 'metrics.nav.sharedMeta2'}/></span>
         </div>
         <span className='chiner-metrics-nav-foot-tag'>
-          <FormatMessage id='metrics.nav.moduleTag'/>
+          <FormatMessage id={modelLinks ? 'metrics.nav.libraryTag' : 'metrics.nav.moduleTag'}/>
         </span>
       </div>
     </nav>
@@ -255,6 +269,14 @@ const MetricsWorkbench = React.forwardRef(({source, getDataSource, updateDataSou
         style={{display: projectDirty ? '' : 'none'}}>
         <FormatMessage id='metrics.projectDirty'/>
       </div>
+      {page === 'links' && modelLinks && <ModelLinksPage
+        project={modelLinks.project}
+        getProject={modelLinks.getProject}
+        updateProject={modelLinks.updateProject}
+        projectPath={modelLinks.projectPath}
+        host={modelLinks.host}
+        readOnly={readOnly}
+      />}
       {page === 'catalog' && <CatalogPage
         source={source}
         commandRunner={commandRunner}

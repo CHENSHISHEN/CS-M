@@ -179,9 +179,16 @@ const LEGACY_WORKBENCH_PRIMARY_NAVS = () => ([
   {id: 'versions', menuType: '4', icon: 'fa-history', activeMenuTypes: ['4'], readOnlyHidden: true},
 ]);
 
-export const getWorkbenchPrimaryNavs = (module) =>
-  (isDataWorkbenchModule(module)
-    ? DATA_WORKBENCH_PRIMARY_NAVS() : LEGACY_WORKBENCH_PRIMARY_NAVS());
+// 指标库独立项目（module=metrics，F.2）：只有指标一个入口，整页指标工作台
+const METRICS_LIBRARY_PRIMARY_NAVS = () => ([
+  {id: 'metrics', menuType: '11', icon: 'fa-line-chart', activeMenuTypes: ['11']},
+]);
+
+export const getWorkbenchPrimaryNavs = (module) => {
+  if (module === 'metrics') return METRICS_LIBRARY_PRIMARY_NAVS();
+  return isDataWorkbenchModule(module)
+    ? DATA_WORKBENCH_PRIMARY_NAVS() : LEGACY_WORKBENCH_PRIMARY_NAVS();
+};
 
 // 整改 F3：工作台属性面板的“实际可见性”派生。首页文档（tab type 'home'）、
 // 数据库工作区（menuType 9）、资源总览（menuType 10）与指标平台（menuType 11，

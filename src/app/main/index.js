@@ -1,4 +1,5 @@
 import React, {useState, useMemo, useEffect, useRef, useCallback} from 'react';
+import fs from 'fs';
 import _ from 'lodash/object';
 import moment from 'moment';
 import {
@@ -78,7 +79,7 @@ import {removeSave, Save} from '../../lib/event_tool';
 import './style/index.less';
 import {getPrefix} from '../../lib/prefixUtil';
 import {firstUp} from '../../lib/string';
-import {connectDB, getLogPath, selectWordFile, selectDir, showItemInFolder} from '../../lib/middle';
+import {connectDB, getLogPath, selectWordFile, selectDir, showItemInFolder, openFileOrDirPath, fileExists} from '../../lib/middle';
 import { imgAll } from '../../lib/generatefile/img';
 import {compareVersion} from '../../lib/update';
 import {notify} from '../../lib/subscribe';
@@ -129,6 +130,7 @@ import {drawingPersistence} from '../../lib/drawing_persistence';
 import {humanError} from '../drawing/platform/common';
 import BusinessWorkbench from '../business/BusinessWorkbench';
 import MetricsWorkbench from '../metrics/MetricsWorkbench';
+import {createMetricsLibraryRunner, isMetricsLibrary, modelOfObject} from '../metrics/modelLinks';
 
 const TabItem = Tab.TabItem;
 
@@ -170,9 +172,13 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   const cavRefArray = useRef([]);
   const headerToolRef = useRef(null);
   //const [menus, setMenus] = useState([]);
+  // F.2：指标库独立项目（module=metrics）整页渲染指标工作台（menuType 11），不挂模型资源树/属性栏
+  const isMetricsProject = isMetricsLibrary(restProps?.dataSource);
   const [menuType, setMenuType] = useState(() => (
     restProps?.dataSource?.module === 'drawing' ? '7' : (
-      restProps?.dataSource?.module === 'business' ? '8' : '1'
+      restProps?.dataSource?.module === 'business' ? '8' : (
+        restProps?.dataSource?.module === 'metrics' ? '11' : '1'
+      )
     )
   ));
   useEffect(() => {
@@ -180,6 +186,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
       setMenuType('7');
     } else if (restProps?.dataSource?.module === 'business') {
       setMenuType('8');
+    } else if (restProps?.dataSource?.module === 'metrics') {
+      setMenuType('11');
     }
   }, [restProps?.dataSource?.module]);
   // S3：经典布局已剥离，新工作台是唯一布局；不再读取本地布局偏好，
@@ -306,36 +314,45 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   // M2：指标平台（menuType 11）。首访后保活挂载（hidden 切换），未提交表单在
   // 模块往返中不静默丢失；写入经 MetricsWorkbench 内部领域命令（一次一次 update）
   const metricsRef = useRef(null);
-  const [metricsKeepAlive, setMetricsKeepAlive] = useState(false);
+  const [metricsKeepAlive, setMetricsKeepAlive] = useState(() => restProps?.dataSource?.module === 'metrics');
   // M4B：指标定位事件（模型编辑器“指标关联”→ 指标平台；只接指标目标）
   const [metricsOpenRequest, setMetricsOpenRequest] = useState(null);
   useEffect(() => {
     if (menuType === '11') setMetricsKeepAlive(true);
   }, [menuType]);
-  // M5B 首页指标入口（一次性意图，Home 发起）：项目打开成功进入 Main 后按项目
-  // 类型分流——数据项目（module=data 或旧项目无 module）直接切到指标工作台；
-  // 业务/画图项目不强改身份，给出明确说明并停留在默认模块。消费后回调清理，
-  // 取消/失败不进入 Main，不残留。
-  const metricsEntryRef = useRef(null);
-  const metricsEntry = restProps.metricsEntry;
-  const onMetricsEntryConsumed = restProps.onMetricsEntryConsumed;
-  useEffect(() => {
-    if (!metricsEntry || !metricsEntry.nonce) return;
-    if (metricsEntryRef.current === metricsEntry.nonce) return;
-    metricsEntryRef.current = metricsEntry.nonce;
-    const module = restProps?.dataSource?.module;
-    if (module === 'drawing' || module === 'business') {
-      Message.warring({title: FormatMessage.string({id: 'metrics.entry.wrongModule', data: {
-        module: FormatMessage.string({id: module === 'drawing'
-          ? 'home.filterDrawing' : 'home.filterBusiness'}),
-      }})});
-    } else {
-      setMetricsKeepAlive(true);
-      setMenuType('11');
-    }
-    onMetricsEntryConsumed && onMetricsEntryConsumed();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [metricsEntry && metricsEntry.nonce]);
+  // F.2 指标库独立项目：工作台命令总在最新项目（dataSourceRef.current）的模型视图上执行，
+  // 写回只合并 metricPlatform（mergeMetricsView），不闭包旧项目，避免覆盖同步刚写入的失效标记；
+  // 模型来源页的读文件/文件选择经 host 注入
+  const metricsUpdateRef = useRef(null);
+  metricsUpdateRef.current = restProps.update;
+  const metricsLibrary = useMemo(() => {
+    const getProject = () => dataSourceRef.current;
+    const updateProject = (next) => {
+      dataSourceRef.current = next;
+      metricsUpdateRef.current && metricsUpdateRef.current(next);
+    };
+    return {
+      getProject,
+      updateProject,
+      runner: createMetricsLibraryRunner({getProject, updateProject}),
+      host: {
+        pickSidecar: () => openFileOrDirPath([{
+          name: FormatMessage.string({id: 'metrics.links.fileFilter'}),
+          extensions: ['metadata.json'],
+        }], ['openFile'], {title: FormatMessage.string({id: 'metrics.links.pickTitle'})}),
+        readFile: file => fs.readFileSync(file, 'utf8'),
+        fileExists: file => fileExists(file),
+        now: () => moment().format('YYYY-M-D HH:mm:ss'),
+      },
+    };
+  }, []);
+  const metricsModelLinks = useMemo(() => (isMetricsProject ? {
+    project: restProps.dataSource,
+    getProject: metricsLibrary.getProject,
+    updateProject: metricsLibrary.updateProject,
+    projectPath: projectInfo,
+    host: metricsLibrary.host,
+  } : null), [isMetricsProject, restProps.dataSource, projectInfo, metricsLibrary]);
   const [platformRequest, setPlatformRequest] = useState(null);
   const [platformReturn, setPlatformReturn] = useState(null);
   const [ruleConfigOpen, openCheckRuleConfig] = useState(false);
@@ -2126,6 +2143,16 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     _onMenuClick(ref.objectId, type, null, 'fa-table',
       ref.fieldDefKey ? {defKey: ref.fieldDefKey} : null);
   };
+  // P5：指标库里“打开模型”只提示该模型所在的数据项目名与元数据文件路径，不跳转
+  const openModelFromLibrary = (ref) => {
+    const hit = ref && ref.objectId ? modelOfObject(dataSourceRef.current, ref.objectId) : null;
+    Modal.info({
+      title: FormatMessage.string({id: 'metrics.links.openModelTitle'}),
+      message: hit ? FormatMessage.string({id: 'metrics.links.openModel',
+        data: {name: hit.projectName || hit.projectId, path: hit.path}})
+        : FormatMessage.string({id: 'metrics.links.openModelUnknown'}),
+    });
+  };
   const getTabComponent = (t) => {
     const type = t.type;
     const key = t.menuKey;
@@ -2840,17 +2867,21 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
         >
           <MetricsWorkbench
             ref={metricsRef}
-            source={restProps.dataSource}
-            getDataSource={getDataSource}
-            updateDataSource={restProps.update}
+            source={isMetricsProject
+              ? metricsLibrary.runner.viewOf(restProps.dataSource) : restProps.dataSource}
+            getDataSource={isMetricsProject ? metricsLibrary.runner.getSource : getDataSource}
+            updateDataSource={isMetricsProject
+              ? metricsLibrary.runner.updateDataSource : restProps.update}
             readOnly={mode === READING}
             projectDirty={validateNeedSave(restProps.dataSource)}
             openRequest={metricsOpenRequest}
-            onOpenModel={openModelFromMetrics}
+            onOpenModel={isMetricsProject ? openModelFromLibrary : openModelFromMetrics}
+            modelLinks={metricsModelLinks}
           />
         </div>
       ) : null}
-      <div
+      {/* F.2：指标库独立项目不挂模型资源树、编辑区与属性栏 */}
+      {isMetricsProject ? null : <div
         className={`${currentPrefix}-home-resize-container`}
         style={{display: (menuType === '7' || menuType === '8' || menuType === '11') ? 'none' : undefined}}>
         <WorkbenchSidebar
@@ -2973,8 +3004,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           onPreview={(w) => wbPreviewSidebarWidth(w, false)}
           onCommit={(w) => wbPreviewSidebarWidth(w, true)}
         />
-      </div>
-      <div
+      </div>}
+      {isMetricsProject ? null : <div
         className={`${currentPrefix}-home-resize-other`}
         style={{
           display: (menuType === '7' || menuType === '8' || menuType === '11') ? 'none' : undefined,
@@ -3007,14 +3038,14 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           inspectorAvailable={menuType !== '9' && menuType !== '10' && activeTab?.type !== 'home'}
         />
         {renderOperatingFloor()}
-      </div>
+      </div>}
       {/* DATA-WB-FEAT-001：数据库工作区（menuType 9）、资源总览（menuType 10）与首页文档
           激活时不显示属性面板（无对象上下文，不常驻空属性栏），模型/类型域其他文档保持原行为。
           AI 助手强制打开时（更多→AI）独立挂载检查器（AI 页签激活）：不复活资源总览
           空资源树，关闭恢复此前布局（wbInspectorOpen 原值），绘图/业务平台除外。
           R1 保活：打开过 AI 后（aiKeepAliveRef）检查器保持挂载，关闭只经
           home-wb-no-inspector 隐藏（display:none），AI 面板不卸载、状态不丢 */}
-      {((menuType !== '7' && menuType !== '8' && menuType !== '9' && menuType !== '10' && menuType !== '11' && activeTab?.type !== 'home') || aiForcedOpen || aiKeepAliveRef.current) && menuType !== '7' && menuType !== '8' && <WorkbenchInspector
+      {!isMetricsProject && ((menuType !== '7' && menuType !== '8' && menuType !== '9' && menuType !== '10' && menuType !== '11' && activeTab?.type !== 'home') || aiForcedOpen || aiKeepAliveRef.current) && menuType !== '7' && menuType !== '8' && <WorkbenchInspector
         currentPrefix={currentPrefix}
         aiForced={aiForcedOpen}
         aiPanel={aiModelingPanelNode}

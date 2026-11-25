@@ -7,9 +7,17 @@ const path = require('path');
 const fs = require('fs');
 const babel = require('@babel/core');
 const assert = require('assert/strict');
-const {loadEsModule, PROJECT_ROOT} = require('../metrics/loader.cjs');
+const {loadEsModule, loadMetricApi, PROJECT_ROOT} = require('../metrics/loader.cjs');
 
 const metadata = loadEsModule(path.join(PROJECT_ROOT, 'src', 'lib', 'metadata', 'index.js')).exports;
+const metricApi = loadMetricApi();
+// 新建项目合并的空模板桩（数据项目默认配置）：指标库不得合并（R-F2-1）
+const EMPTY_TEMPLATE = {
+  profile: {default: {db: 'DB-TPL'}},
+  entities: [],
+  logicEntities: [],
+  dbConns: [],
+};
 
 let passed = 0;
 let failed = 0;
@@ -108,7 +116,7 @@ const setup = () => {
     },
     '../../lang': {},
     '../../../profile': {projectSuffix: 'pdma'},
-    '../../lib/template/empty': {},
+    '../../lib/template/empty': EMPTY_TEMPLATE,
     '../../../package': {version: '0.0.0-test'},
     '../../lib/datasource_util': {reduceProject: d => d, transformationData: d => d},
     '../../lib/cache': {setMemoryCache: () => {}},
@@ -430,6 +438,29 @@ test('createProject：调用方已给出 metadataId 时保留；非数据项目�
   assert.equal(env.disk.get(INFO)[0].metadataId, 'GIVEN');
   assert.equal(env.files.size, 0);
   assert.equal(env.uuidCalls(), 0);
+});
+
+test('createProject：数据项目合并空模板默认配置', async () => {
+  const env = setup();
+  await env.dispatch(env.actions.createProject({name: '订单'}, '/p', 'create'));
+  const created = env.disk.get(INFO)[0];
+  assert.deepEqual(created.profile, EMPTY_TEMPLATE.profile);
+  assert.deepEqual(created.entities, []);
+});
+
+test('createProject：指标库不合并数据项目空模板，文件只含指标库结构与保存附加字段，不写旁路文件', async () => {
+  const env = setup();
+  const library = metricApi.createMetricsProject({name: '订单'});
+  await env.dispatch(env.actions.createProject(library, '/p', 'create'));
+  const created = env.disk.get(INFO)[0];
+  assert.deepEqual(Object.keys(created).sort(),
+    ['createdTime', 'metadataId', 'modelLinks', 'module', 'name', 'profile', 'updatedTime', 'version']);
+  assert.equal(created.module, 'metrics');
+  assert.deepEqual(Object.keys(created.profile), ['metricPlatform']);
+  assert.deepEqual(created.modelLinks, []);
+  assert.equal(created.metadataId, 'UUID1');
+  assert.equal(created.version, '0.0.0-test');
+  assert.equal(env.files.size, 0);
 });
 
 test('removeProject：删除工程文件的同时删除旁路文件；旁路文件不存在不报错', async () => {

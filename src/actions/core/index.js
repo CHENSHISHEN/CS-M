@@ -391,9 +391,10 @@ export const createProject = (data, path, title, type) => {
         throw new Error(allLangData[config.lang].createProjectExists);
       } else {
         const time = moment().format('YYYY-M-D HH:mm:ss');
-        // 新项目创建即带 metadataId（调用方已给出则保留），避免首次保存时沿用同名位置残留旁路文件中的旧身份
+        // 新项目创建即带 metadataId（调用方已给出则保留），避免首次保存时沿用同名位置残留旁路文件中的旧身份。
+        // 指标库（module=metrics）不合并数据项目空模板：文件里只有指标库结构，不带模型集合与数据项目默认配置
         const {dataSource: newData} = ensureProjectMetadataId({
-          ...emptyProject,
+          ...(data?.module === 'metrics' ? {} : emptyProject),
           ...data,
           version,
           createdTime: time,
