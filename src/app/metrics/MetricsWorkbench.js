@@ -19,7 +19,8 @@ import ModelLinksPage from './ModelLinksPage';
 // - openRequest（宿主 main 的指标定位事件）：只接受指标目标——定义（含从字段
 //   预填的原子草案）、模型关联详情或血缘焦点；切换走同一脏守卫，切回不丢已存状态。
 // - modelLinks（F.2，仅指标库独立项目）：{project, getProject, updateProject, projectPath, host}，
-//   增加“模型来源”导航项；未关联任何数据项目时默认进入该页。
+//   增加“模型来源”导航项；未关联任何数据项目时默认进入该页；
+//   模型关联页在指标库内可新建/确认/重连/解除绑定（G.3，manageBindings），表单脏状态走同一守卫。
 
 import './style/index.less';
 
@@ -318,6 +319,8 @@ const MetricsWorkbench = React.forwardRef(({source, getDataSource, updateDataSou
         onOpenModel={onOpenModel}
         readOnly={readOnly}
         focus={bindingFocus}
+        manageBindings={!!modelLinks}
+        onDirtyChange={onPageDirtyChange}
       />}
       {page === 'lineage' && <LineagePage
         source={source}

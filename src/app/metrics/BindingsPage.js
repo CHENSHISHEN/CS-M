@@ -1,7 +1,11 @@
-import React, {useMemo, useState} from 'react';
-import {FormatMessage} from 'components';
-import {metricApi} from './commands';
-import {renderKindBadge, renderBindingStateTag, renderRoleTag} from './parts';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
+import {FormatMessage, Message, Modal} from 'components';
+import {metricApi, runMetricCommand} from './commands';
+import {renderKindBadge, renderBindingStateTag, renderRoleTag, renderErrorList} from './parts';
+import {
+  availableRoles, bindingActionsOf, buildBindingPayload, emptyBindingForm, modelTargetOptions,
+  releaseImpactOf, targetRevisionOptions,
+} from './bindingForm';
 
 // 指标平台 M4B：模型关联页（替换 M2 的 PendingPage）。
 // - 目录按业务概念 → 具体定义版本展开；选中版本展示真实关联分组
@@ -13,6 +17,10 @@ import {renderKindBadge, renderBindingStateTag, renderRoleTag} from './parts';
 //   诊断只来自 profile.metricPlatform.importDiagnostics 真实存储，无诊断即空态；
 // - 端点精确打开：onOpenModel({collection, objectId, fieldDefKey}) 由宿主定位到
 //   模型编辑器与字段；端点不在场时保留历史端点快照展示并说明原因。
+// - G.3（裁定 R-G1-1）：指标库项目（manageBindings）内新建模型关联，并按状态确认/重连/解除；
+//   表单规则见 ./bindingForm（沿用已移除的模型侧面板），写入一律经工作台 commandRunner
+//   （最新项目的模型视图 + mergeMetricsView 写回）；只读模式隐藏全部写操作；
+//   快照中已找不到的端点只显示“端点不在场”，不可确认/重连。
 // 与 src/lib/metrics 约定一致：不使用 ?? / ?.
 
 const DIAG_KEYS = {
@@ -41,13 +49,28 @@ const GROUP_DEFS = [
   {key: 'semantic', titleKey: 'metrics.binding.group.semantic', testId: 'metrics-models-semantic'},
 ];
 
+const ROLE_OPTION_KEYS = {
+  COMPUTES_FROM: 'metrics.binding.role.computesFrom',
+  MATERIALIZES_INTO: 'metrics.binding.role.materializesInto',
+  CONSUMED_BY: 'metrics.binding.role.consumedBy',
+  SEMANTIC_MATCH: 'metrics.binding.role.semanticMatch',
+};
+const DIRECTION_KEYS = {
+  COMPUTES_FROM: 'metrics.binding.dir.computesFrom',
+  MATERIALIZES_INTO: 'metrics.binding.dir.materializesInto',
+  CONSUMED_BY: 'metrics.binding.dir.consumedBy',
+  SEMANTIC_MATCH: 'metrics.binding.dir.semanticMatch',
+};
+const targetKeyOf = (collection, objectId) => (objectId ? `${collection}:${objectId}` : '');
+
 const layerName = (source, ref, endpoint) => {
   if (endpoint && endpoint.object) return endpoint.object.defName
     || endpoint.object.defKey || ref.objectId;
   return ref.objectName || ref.objectKey || ref.objectId;
 };
 
-const BindingsPage = ({source, onOpenDefinition, onOpenLineage, onOpenModel, readOnly, focus}) => {
+const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, onOpenModel, readOnly,
+                        focus, manageBindings, onDirtyChange}) => {
   const [selected, setSelected] = useState(null); // {definitionId, revisionId}
   const [nonce, setNonce] = useState(0);
   // focus 定位请求只消费一次：未消费时优先定位目标；用户手动选择版本后以本地
@@ -139,6 +162,138 @@ const BindingsPage = ({source, onOpenDefinition, onOpenLineage, onOpenModel, rea
   const bindingCount = (store.bindings || [])
     .filter(binding => binding.state !== 'released').length;
 
+  // ---- G.3 新建 / 管理模型关联（仅指标库项目，非只读） ----
+  const writable = !!manageBindings && !readOnly && !!commandRunner
+    && !!commandRunner.updateDataSource;
+  const [formOpen, setFormOpen] = useState(false);
+  const [form, setForm] = useState(() => emptyBindingForm());
+  const [formBase, setFormBase] = useState(() => emptyBindingForm());
+  const [formErrors, setFormErrors] = useState([]);
+  const formRef = useRef(null);
+  const revisionOptions = useMemo(() => (manageBindings
+    ? targetRevisionOptions(source, null) : []), [manageBindings, source, nonce]);
+  const modelTargets = useMemo(() => (manageBindings ? modelTargetOptions(source) : []),
+    [manageBindings, source]);
+  const formTarget = modelTargets.filter(target => target.collection === form.collection
+    && target.objectId === form.objectId)[0] || null;
+  const formRoles = formTarget == null ? []
+    : availableRoles(source, form.revisionId, formTarget.collection);
+  const formRevision = form.revisionId
+    ? revisions.filter(item => item.id === form.revisionId)[0] || null : null;
+  const formSpec = formRevision && formRevision.spec ? formRevision.spec : {};
+
+  const formDirty = writable && formOpen && JSON.stringify(form) !== JSON.stringify(formBase);
+  useEffect(() => {
+    onDirtyChange && onDirtyChange(formDirty);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formDirty]);
+
+  // 版本/对象变化后角色收敛到可用角色；换对象时清空字段选择
+  const updateForm = (patch) => {
+    setForm((pre) => {
+      const next = {...pre, ...patch};
+      if (patch.objectId !== undefined && patch.objectId !== pre.objectId) {
+        next.fieldId = '';
+        next.timeFieldId = '';
+      }
+      const target = modelTargets.filter(item => item.collection === next.collection
+        && item.objectId === next.objectId)[0];
+      const roles = target == null ? [] : availableRoles(source, next.revisionId, target.collection);
+      if (roles.indexOf(next.role) < 0) next.role = roles.length ? roles[0] : '';
+      return next;
+    });
+  };
+  const openForm = () => {
+    const base = emptyBindingForm(revision == null ? '' : revision.id);
+    setForm(base);
+    setFormBase(base);
+    setFormErrors([]);
+    setFormOpen(true);
+  };
+  const closeForm = () => {
+    setFormOpen(false);
+    setFormErrors([]);
+  };
+  const cancelForm = () => {
+    if (!formDirty) {
+      closeForm();
+      return;
+    }
+    Modal.confirm({
+      title: FormatMessage.string({id: 'metrics.dirty.title'}),
+      message: FormatMessage.string({id: 'metrics.binding.form.cancelDirty'}),
+      onOk: closeForm,
+    });
+  };
+  const locateFormError = path => (formRef.current
+    ? formRef.current.querySelector(`[data-error-path="${path}"] select, [data-error-path="${path}"] input`)
+    : null);
+
+  const errorTitle = (result) => {
+    const first = result && result.errors && result.errors[0];
+    if (first == null) return FormatMessage.string({id: 'metric.error.invalidValue'});
+    return FormatMessage.string({id: first.messageKey || 'metric.error.invalidValue',
+      data: first.params || {}});
+  };
+  const runBindingCommand = (run, okKey) => {
+    const result = runMetricCommand(commandRunner, run);
+    if (result && result.ok) {
+      setNonce(n => n + 1);
+      Message.success({title: FormatMessage.string({id: okKey})});
+    } else {
+      Message.error({title: errorTitle(result)});
+    }
+    return result;
+  };
+
+  const submitForm = () => {
+    const built = buildBindingPayload(form, {source: commandRunner.getSource()});
+    if (!built.ok) {
+      setFormErrors(built.errors);
+      return;
+    }
+    const result = runMetricCommand(commandRunner,
+      latest => metricApi.createMetricBinding(latest, built.payload));
+    if (result && result.ok) {
+      closeForm();
+      setSelected({definitionId: built.payload.definitionId, revisionId: built.payload.revisionId});
+      if (focus && focus.nonce && focus.nonce !== consumedNonce) setConsumedNonce(focus.nonce);
+      setNonce(n => n + 1);
+      Message.success({title: FormatMessage.string({id: 'metrics.binding.done.created'})});
+    } else {
+      setFormErrors((result && result.errors) || []);
+    }
+  };
+
+  const onConfirmBinding = binding => runBindingCommand(latest => metricApi.confirmMetricBinding(
+    latest, binding.id, {}), 'metrics.binding.done.confirmed');
+  const onRestoreBinding = binding => runBindingCommand(latest => metricApi.restoreMetricBinding(
+    latest, binding.id, {}), 'metrics.binding.done.restored');
+  // 解除前展示真实影响：该版本的下游依赖者（getBindingImpact 派生），二次确认
+  const onReleaseBinding = (binding) => {
+    const dependents = releaseImpactOf(commandRunner.getSource(), binding);
+    Modal.confirm({
+      title: FormatMessage.string({id: 'metrics.binding.releaseConfirm.title'}),
+      message: <div className='chiner-metrics-binding-confirm' data-testid='metrics-binding-release-confirm'>
+        <p><FormatMessage
+          id={dependents.length ? 'metrics.binding.releaseConfirm.impact'
+            : 'metrics.binding.releaseConfirm.message'}
+          data={{count: dependents.length}}/></p>
+        {dependents.length > 0 && <ul className='chiner-metrics-binding-impact-list'>
+          {dependents.map(dep => <li key={dep.revisionId}>
+            <code>{dep.definitionCode}</code>
+            <span>{' v' + dep.version}</span>
+          </li>)}
+        </ul>}
+        <p className='chiner-metrics-binding-confirm-note'>
+          <FormatMessage id='metrics.binding.releaseConfirm.keepNote'/>
+        </p>
+      </div>,
+      onOk: () => runBindingCommand(latest => metricApi.releaseMetricBinding(
+        latest, binding.id, {reason: 'manual-release'}), 'metrics.binding.done.released'),
+    });
+  };
+
   const renderEndpointRow = (item, groupKey) => {
     const binding = item.binding;
     const ref = binding.modelRef;
@@ -146,6 +301,8 @@ const BindingsPage = ({source, onOpenDefinition, onOpenLineage, onOpenModel, rea
       ? item.endpoint.field : (ref.fieldKey
         ? {defKey: ref.fieldKey, defName: ref.fieldName} : null);
     const open = item.endpoint && item.endpoint.present && onOpenModel;
+    // 写操作只给本版本的直接绑定（间接来源属于上游版本，到上游版本处管理）
+    const actions = writable && groupKey !== 'indirectSources' ? bindingActionsOf(item) : [];
     return <div
       key={binding.id + (item.viaRevisionId || '')}
       className={`chiner-metrics-binding-row${item.endpoint && item.endpoint.present
@@ -163,6 +320,11 @@ const BindingsPage = ({source, onOpenDefinition, onOpenLineage, onOpenModel, rea
           </span>
           {renderRoleTag(binding.role)}
           {renderBindingStateTag(binding.state)}
+          {item.fingerprintStatus === 'changed'
+            ? <span className='chiner-metrics-tag chiner-metrics-tag-warn'
+              data-testid='metrics-binding-fp-changed'>
+              <FormatMessage id='metrics.binding.fp.changed'/>
+            </span> : null}
           {groupKey === 'indirectSources' && item.viaRevisionId
             ? <span className='chiner-metrics-tag chiner-metrics-tag-draft'
               data-testid='metrics-model-via'>
@@ -201,6 +363,181 @@ const BindingsPage = ({source, onOpenDefinition, onOpenLineage, onOpenModel, rea
             data-testid='metrics-model-endpoint-missing'>
             <FormatMessage id='metrics.binding.endpointMissing'/>
           </span> : null}
+        {actions.indexOf('confirm') >= 0 && <button
+          type='button'
+          className='chiner-metrics-btn chiner-metrics-btn-mini chiner-metrics-btn-primary'
+          data-testid='metrics-binding-confirm'
+          onClick={() => onConfirmBinding(binding)}>
+          <FormatMessage id='metrics.binding.confirm'/>
+        </button>}
+        {actions.indexOf('restore') >= 0 && <button
+          type='button'
+          className='chiner-metrics-btn chiner-metrics-btn-mini chiner-metrics-btn-primary'
+          data-testid='metrics-binding-restore'
+          onClick={() => onRestoreBinding(binding)}>
+          <FormatMessage id='metrics.binding.restore'/>
+        </button>}
+        {actions.indexOf('release') >= 0 && <button
+          type='button'
+          className='chiner-metrics-btn chiner-metrics-btn-mini chiner-metrics-binding-release'
+          data-testid='metrics-binding-release'
+          onClick={() => onReleaseBinding(binding)}>
+          <FormatMessage id='metrics.binding.release'/>
+        </button>}
+      </div>
+    </div>;
+  };
+
+  const renderBindingForm = () => {
+    const role = form.role;
+    const fields = formTarget == null ? [] : formTarget.fields;
+    const showField = formTarget != null && formTarget.collection !== 'conceptEntities';
+    const timeRole = typeof formSpec.timeRole === 'string' ? formSpec.timeRole.trim() : '';
+    return <div className='chiner-metrics-binding-form' data-testid='metrics-binding-form' ref={formRef}>
+      <h4><FormatMessage id='metrics.binding.formTitle'/></h4>
+      {modelTargets.length === 0 && <p className='chiner-metrics-field-hint'
+        data-testid='metrics-binding-form-no-targets'>
+        <FormatMessage id='metrics.binding.emptyTargets'/>
+      </p>}
+      <div className='chiner-metrics-binding-form-grid'>
+        <label data-error-path='revisionId'>
+          <span><FormatMessage id='metrics.binding.form.revision'/></span>
+          <select
+            data-testid='metrics-binding-form-revision'
+            value={form.revisionId}
+            onChange={e => updateForm({revisionId: e.target.value})}>
+            <option value=''>{FormatMessage.string({id: 'metrics.binding.form.selectRevision'})}</option>
+            {revisionOptions.map(option => <option key={option.revisionId} value={option.revisionId}>
+              {option.label}
+            </option>)}
+          </select>
+        </label>
+        <label data-error-path='objectId'>
+          <span><FormatMessage id='metrics.binding.form.object'/></span>
+          <select
+            data-testid='metrics-binding-form-object'
+            value={targetKeyOf(form.collection, form.objectId)}
+            onChange={(e) => {
+              const target = modelTargets.filter(item => targetKeyOf(item.collection, item.objectId)
+                === e.target.value)[0];
+              updateForm(target == null ? {collection: '', objectId: ''}
+                : {collection: target.collection, objectId: target.objectId});
+            }}>
+            <option value=''>{FormatMessage.string({id: 'metrics.binding.form.selectObject'})}</option>
+            {modelTargets.map(target => <option
+              key={targetKeyOf(target.collection, target.objectId)}
+              value={targetKeyOf(target.collection, target.objectId)}>
+              {`${target.label} · ${FormatMessage.string({id: COLLECTION_LAYER_KEYS[target.collection]})}`}
+            </option>)}
+          </select>
+        </label>
+        <label data-error-path='role'>
+          <span><FormatMessage id='metrics.binding.form.role'/></span>
+          <select
+            data-testid='metrics-binding-form-role'
+            value={role}
+            disabled={formRoles.length === 0}
+            onChange={e => updateForm({role: e.target.value})}>
+            {formRoles.length === 0 && <option value=''>
+              {FormatMessage.string({id: 'metrics.binding.form.selectRole'})}
+            </option>}
+            {formRoles.map(item => <option key={item} value={item}>
+              {FormatMessage.string({id: ROLE_OPTION_KEYS[item]})}
+            </option>)}
+          </select>
+        </label>
+        {showField && <label data-error-path='fieldId'>
+          <span><FormatMessage id='metrics.binding.form.endpointField'/></span>
+          <select
+            data-testid='metrics-binding-form-field'
+            value={form.fieldId}
+            onChange={e => updateForm({fieldId: e.target.value})}>
+            <option value=''>
+              {FormatMessage.string({id: role === 'MATERIALIZES_INTO'
+                ? 'metrics.binding.form.fieldRequired' : 'metrics.binding.form.fieldOptional'})}
+            </option>
+            {fields.map(field => <option key={field.fieldId} value={field.fieldId}>{field.label}</option>)}
+          </select>
+        </label>}
+        {role === 'COMPUTES_FROM' && formSpec.aggregation ? <label>
+          <span><FormatMessage id='metrics.binding.form.aggregate'/></span>
+          <input readOnly data-testid='metrics-binding-form-aggregate' value={formSpec.aggregation}/>
+        </label> : null}
+        {role === 'COMPUTES_FROM' && <label data-error-path='timeFieldId'>
+          <span><FormatMessage id='metrics.binding.form.timeField'/></span>
+          <select
+            data-testid='metrics-binding-form-timefield'
+            value={form.timeFieldId}
+            onChange={e => updateForm({timeFieldId: e.target.value})}>
+            <option value=''>{FormatMessage.string({id: 'metrics.binding.form.timeFieldNone'})}</option>
+            {fields.map(field => <option key={field.fieldId} value={field.fieldId}>{field.label}</option>)}
+          </select>
+        </label>}
+        {(role === 'MATERIALIZES_INTO' || role === 'CONSUMED_BY') && <label>
+          <span><FormatMessage id='metrics.binding.form.usage'/></span>
+          <input
+            data-testid='metrics-binding-form-usage'
+            value={form.usage}
+            placeholder={FormatMessage.string({id: 'metrics.binding.form.usagePlaceholder'})}
+            onChange={e => updateForm({usage: e.target.value})}/>
+        </label>}
+        {role === 'SEMANTIC_MATCH' && <label>
+          <span><FormatMessage id='metrics.binding.form.description'/></span>
+          <input
+            data-testid='metrics-binding-form-description'
+            value={form.description}
+            placeholder={FormatMessage.string({id: 'metrics.binding.form.descriptionPlaceholder'})}
+            onChange={e => updateForm({description: e.target.value})}/>
+        </label>}
+        <label>
+          <span><FormatMessage id='metrics.binding.form.state'/></span>
+          <select
+            data-testid='metrics-binding-form-state'
+            value={form.state}
+            onChange={e => updateForm({state: e.target.value})}>
+            <option value='suggested'>{FormatMessage.string({id: 'metrics.binding.state.suggested'})}</option>
+            <option value='confirmed'>{FormatMessage.string({id: 'metrics.binding.state.confirmed'})}</option>
+          </select>
+        </label>
+        <label>
+          <span><FormatMessage id='metrics.binding.form.evidence'/></span>
+          <input
+            data-testid='metrics-binding-form-evidence'
+            value={form.evidenceNote}
+            placeholder={FormatMessage.string({id: 'metrics.binding.form.evidencePlaceholder'})}
+            onChange={e => updateForm({evidenceNote: e.target.value})}/>
+        </label>
+      </div>
+      {role === 'COMPUTES_FROM' && timeRole ? <p className='chiner-metrics-field-hint'
+        data-testid='metrics-binding-form-timehint'>
+        <FormatMessage id='metrics.binding.form.timeFieldHint' data={{timeRole}}/>
+      </p> : null}
+      {role ? <p className='chiner-metrics-binding-dir-preview' role='status'
+        data-testid='metrics-binding-dir-preview'>
+        <FormatMessage id={DIRECTION_KEYS[role]}/>
+      </p> : null}
+      <p className='chiner-metrics-field-hint'>
+        <FormatMessage id='metrics.binding.form.hint'/>
+      </p>
+      {renderErrorList({errors: formErrors, onLocate: locateFormError,
+        testId: 'metrics-binding-form-errors'})}
+      <div className='chiner-metrics-binding-form-actions'>
+        <button
+          type='button'
+          className='chiner-metrics-btn chiner-metrics-btn-primary'
+          data-testid='metrics-binding-submit'
+          disabled={!form.revisionId || !form.objectId || !role
+            || (role === 'MATERIALIZES_INTO' && !form.fieldId)}
+          onClick={submitForm}>
+          <FormatMessage id='metrics.binding.submit'/>
+        </button>
+        <button
+          type='button'
+          className='chiner-metrics-btn'
+          data-testid='metrics-binding-cancel'
+          onClick={cancelForm}>
+          <FormatMessage id='metrics.binding.cancel'/>
+        </button>
       </div>
     </div>;
   };
@@ -227,7 +564,16 @@ const BindingsPage = ({source, onOpenDefinition, onOpenLineage, onOpenModel, rea
           <FormatMessage id='metrics.binding.pageSub' data={{count: bindingCount}}/>
         </p>
       </div>
+      {writable && !formOpen && <button
+        type='button'
+        className='chiner-metrics-btn chiner-metrics-btn-primary'
+        data-testid='metrics-binding-add'
+        onClick={openForm}>
+        <FormatMessage id='metrics.binding.add'/>
+      </button>}
     </header>
+
+    {writable && formOpen && renderBindingForm()}
 
     <div
       className={`chiner-metrics-importdiag${diagCount ? '' : ' chiner-metrics-importdiag-empty'}`}

@@ -1266,6 +1266,99 @@
   flex-shrink: 0;
 }
 
+.chiner-metrics-binding-release:not(:disabled) {
+  border-color: #d8a7ae;
+  color: #b23b4c;
+}
+
+.chiner-metrics-binding-confirm {
+  p {
+    margin: 0 0 6px;
+    font-size: 12.5px;
+  }
+}
+
+.chiner-metrics-binding-impact-list {
+  margin: 0 0 6px;
+  padding-left: 18px;
+  li {
+    font-size: 12px;
+    color: @metrics-text;
+  }
+}
+
+.chiner-metrics-binding-confirm-note {
+  color: @metrics-muted;
+}
+
+// G.3 指标库“模型关联”页的新建关联表单
+.chiner-metrics-binding-form {
+  border: 1px solid @metrics-border;
+  border-radius: 8px;
+  background: var(--wb-bg, #ffffff);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  h4 {
+    margin: 0;
+    font-size: 14px;
+    color: @metrics-text;
+  }
+}
+
+.chiner-metrics-binding-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 10px 16px;
+  label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+    color: @metrics-text;
+    span {
+      color: @metrics-muted;
+    }
+  }
+  input, select {
+    border: 1px solid @metrics-border;
+    border-radius: 6px;
+    padding: 5px 8px;
+    font-size: 12.5px;
+    background: var(--wb-bg, #ffffff);
+    color: @metrics-text;
+    &:focus-visible {
+      outline: 2px solid @metrics-primary;
+      outline-offset: 1px;
+    }
+  }
+  input[readonly] {
+    background: @metrics-soft;
+  }
+}
+
+.chiner-metrics-binding-dir-preview {
+  margin: 0;
+  font-size: 12px;
+  color: @metrics-link;
+  background: @metrics-soft;
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+.chiner-metrics-binding-form-actions {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 1360px) {
+  .chiner-metrics-binding-form-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .chiner-metrics-binding-state-suggested {
   background: @metrics-soft;
   color: @metrics-link;
