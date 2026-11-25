@@ -2250,6 +2250,11 @@ codeKeepHint: '已确认代码保持不变：',
     },
     metadata: {
         sidecarWriteFailed: '项目已保存，但元数据旁路文件（.metadata.json）未能写出（{error}），指标库可能读不到最新模型。常见原因：工程目录不可写，或旧模型中存在重复的字段 ID。',
+        sidecarReason: {
+            duplicateGid: '模型中存在重复的对象 ID（多为旧模型中的重复字段 ID），请修正后重新保存',
+            metadataIdRequired: '项目缺少有效的元数据 ID',
+            noPermission: '没有写入工程目录的权限',
+        },
     },
     metrics: {
         projectDirty: '项目有未保存更改：指标草案/发布已写入项目状态，请使用顶部保存落盘。',

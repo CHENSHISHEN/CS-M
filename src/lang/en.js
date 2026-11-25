@@ -2250,6 +2250,11 @@ projectTemplate: {
     },
     metadata: {
         sidecarWriteFailed: 'Project saved, but the metadata sidecar file (.metadata.json) was not written ({error}); the metrics library may not see the latest model. Common causes: the project folder is not writable, or an older model contains duplicate field IDs.',
+        sidecarReason: {
+            duplicateGid: 'the model contains duplicate object IDs (usually duplicate field IDs in an older model); fix them and save again',
+            metadataIdRequired: 'the project has no valid metadata ID',
+            noPermission: 'no permission to write to the project folder',
+        },
     },
     metrics: {
         projectDirty: 'Project has unsaved changes: metric drafts/publishes are in project state; use the top save button to persist.',

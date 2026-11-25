@@ -92,7 +92,8 @@ test('导出对象数与关系数精确', () => {
 test('meta 与对象形状', () => {
   const doc = exportModelMetadata(makeProject(), {generatedAt: 'T1'});
   assert.deepEqual(Object.keys(doc.meta),
-    ['formatVersion', 'projectId', 'projectName', 'module', 'generatedAt', 'contentHash']);
+    ['formatVersion', 'projectId', 'projectName', 'module', 'projectFile', 'generatedAt', 'contentHash']);
+  assert.equal(doc.meta.projectFile, null);
   assert.equal(doc.meta.formatVersion, 1);
   assert.equal(doc.meta.projectId, 'proj1');
   assert.equal(doc.meta.projectName, '演示项目');
@@ -111,7 +112,8 @@ test('meta 与对象形状', () => {
   assert.equal(objects['Entity:proj1:l1'].layer, 'logic');
   const field = objects['Field:proj1:pf2'];
   assert.deepEqual(Object.keys(field).sort(),
-    ['dataType', 'fingerprint', 'gid', 'label', 'name', 'objectId', 'parentGid', 'type']);
+    ['dataType', 'fingerprint', 'gid', 'label', 'name', 'objectId', 'parentGid', 'position', 'type']);
+  assert.equal(field.position, 1);
   assert.equal(field.parentGid, 'Entity:proj1:p1');
   assert.equal(field.dataType, 'STRING');
   assert.equal(field.name, 'cust_name');
@@ -309,9 +311,140 @@ test('validateMetadataDoc 非对象/缺数组 → INVALID_DOC 不抛', () => {
   const result = validateMetadataDoc({meta: {formatVersion: 1}});
   assert.equal(result.ok, false);
   assert.deepEqual(result.errors, [
+    {code: 'INVALID_DOC', path: 'meta.projectId'},
     {code: 'INVALID_DOC', path: 'objects'},
     {code: 'INVALID_DOC', path: 'relations'},
   ]);
+});
+
+// —— 批次 E 修复波（R-E-F1）：字段顺序、projectFile、校验加强 ——
+
+test('Field.position：过滤后在所属实体内的序号，gid 排序后仍可按 position 还原列顺序', () => {
+  const project = {metadataId: 'P', name: 'n', entities: [{id: 'e1', defKey: 'T', fields: [
+    {id: 'zz', defKey: 'B'}, null, {defKey: 'no_id'}, {id: 'aa', defKey: 'A'},
+  ]}]};
+  const doc = exportModelMetadata(project, {generatedAt: 'T1'});
+  const fields = doc.objects.filter(o => o.type === 'Field');
+  // objects 按 gid 排序：aa 在 zz 之前
+  assert.deepEqual(fields.map(f => f.objectId), ['aa', 'zz']);
+  const objects = byGid(doc);
+  assert.equal(objects['Field:P:zz'].position, 0);
+  assert.equal(objects['Field:P:aa'].position, 1);
+  const restored = fields.slice().sort((a, b) => a.position - b.position).map(f => f.name);
+  assert.deepEqual(restored, ['B', 'A']);
+  assert.equal(validateMetadataDoc(doc).ok, true);
+});
+
+test('Field.position 计入 contentHash，但不计入字段 fingerprint', () => {
+  const before = exportModelMetadata(makeProject(), {generatedAt: 'T1'});
+  const changed = makeProject();
+  changed.entities[0].fields.reverse();
+  const after = exportModelMetadata(changed, {generatedAt: 'T1'});
+  const b = byGid(before);
+  const a = byGid(after);
+  assert.equal(b['Field:proj1:pf1'].position, 0);
+  assert.equal(a['Field:proj1:pf1'].position, 1);
+  assert.equal(a['Field:proj1:pf1'].fingerprint, b['Field:proj1:pf1'].fingerprint);
+  assert.equal(a['Field:proj1:pf2'].fingerprint, b['Field:proj1:pf2'].fingerprint);
+  assert.notEqual(after.meta.contentHash, before.meta.contentHash);
+  assert.equal(after.meta.contentHash, contentHash({objects: after.objects, relations: after.relations}));
+});
+
+test('meta.projectFile 来自选项，不计入 contentHash', () => {
+  const a = exportModelMetadata(makeProject(), {generatedAt: 'T1', projectFile: '订单.pdma.json'});
+  const b = exportModelMetadata(makeProject(), {generatedAt: 'T1', projectFile: '另一个.pdma.json'});
+  const c = exportModelMetadata(makeProject(), {generatedAt: 'T1'});
+  assert.equal(a.meta.projectFile, '订单.pdma.json');
+  assert.equal(b.meta.projectFile, '另一个.pdma.json');
+  assert.equal(c.meta.projectFile, null);
+  assert.equal(a.meta.contentHash, b.meta.contentHash);
+  assert.equal(a.meta.contentHash, c.meta.contentHash);
+  assert.equal(validateMetadataDoc(a).ok, true);
+});
+
+const exported = () => clone(exportModelMetadata(makeProject(), {generatedAt: 'T1'}));
+const indexOfGid = (doc, gid) => doc.objects.findIndex(o => o.gid === gid);
+
+test('validateMetadataDoc 关系类型不在 {contains, derivedFrom} → INVALID_RELATION_TYPE', () => {
+  const doc = exported();
+  doc.relations[0].type = 'references';
+  doc.relations.push({type: null, from: 'Entity:proj1:p1', to: 'Entity:proj1:l1'});
+  assert.deepEqual(validateMetadataDoc(doc).errors, [
+    {code: 'INVALID_RELATION_TYPE', path: 'relations[0].type'},
+    {code: 'INVALID_RELATION_TYPE', path: 'relations[7].type'},
+  ]);
+});
+
+test('validateMetadataDoc gid 项目段与 meta.projectId 不一致 → FOREIGN_GID', () => {
+  const doc = exported();
+  const index = indexOfGid(doc, 'Field:proj1:pf2');
+  doc.objects[index].gid = 'Field:other:pf2';
+  doc.relations.forEach((relation) => {
+    if (relation.to === 'Field:proj1:pf2') relation.to = 'Field:other:pf2';
+  });
+  assert.deepEqual(validateMetadataDoc(doc).errors, [{code: 'FOREIGN_GID', path: `objects[${index}].gid`}]);
+  const noProject = exported();
+  noProject.meta.projectId = 'a:b';
+  assert.deepEqual(validateMetadataDoc(noProject).errors, [{code: 'INVALID_DOC', path: 'meta.projectId'}]);
+});
+
+test('validateMetadataDoc 实体 layer 不在 {concept, logic, physical} → INVALID_LAYER', () => {
+  const doc = exported();
+  const index = indexOfGid(doc, 'Entity:proj1:p1');
+  doc.objects[index].layer = 'table';
+  const missing = indexOfGid(doc, 'Entity:proj1:c1');
+  delete doc.objects[missing].layer;
+  assert.deepEqual(validateMetadataDoc(doc).errors, [
+    {code: 'INVALID_LAYER', path: `objects[${missing}].layer`},
+    {code: 'INVALID_LAYER', path: `objects[${index}].layer`},
+  ]);
+});
+
+test('validateMetadataDoc 字段 parentGid 缺失、悬挂或指向字段 → INVALID_PARENT', () => {
+  const doc = exported();
+  const pf1 = indexOfGid(doc, 'Field:proj1:pf1');
+  const pf2 = indexOfGid(doc, 'Field:proj1:pf2');
+  const lf1 = indexOfGid(doc, 'Field:proj1:lf1');
+  delete doc.objects[pf1].parentGid;
+  doc.objects[pf2].parentGid = 'Entity:proj1:nope';
+  doc.objects[lf1].parentGid = 'Field:proj1:lf2';
+  assert.deepEqual(validateMetadataDoc(doc).errors, [
+    {code: 'INVALID_PARENT', path: `objects[${lf1}].parentGid`},
+    {code: 'INVALID_PARENT', path: `objects[${pf1}].parentGid`},
+    {code: 'INVALID_PARENT', path: `objects[${pf2}].parentGid`},
+  ].sort((x, y) => Number(x.path.match(/\d+/)[0]) - Number(y.path.match(/\d+/)[0])));
+});
+
+test('validateMetadataDoc objectId 与 gid 对象段不一致 → OBJECT_ID_MISMATCH', () => {
+  const doc = exported();
+  doc.objects[0].objectId = 'other';
+  delete doc.objects[1].objectId;
+  assert.deepEqual(validateMetadataDoc(doc).errors, [
+    {code: 'OBJECT_ID_MISMATCH', path: 'objects[0].objectId'},
+    {code: 'OBJECT_ID_MISMATCH', path: 'objects[1].objectId'},
+  ]);
+});
+
+test('validateMetadataDoc 对任意垃圾输入从不抛错', () => {
+  const garbage = [undefined, 0, 'x', [], true, {meta: 'x', objects: 'y', relations: 3},
+    {meta: {formatVersion: 1, projectId: 'p'}, objects: [null, 1, 'Entity:p:a', [], {gid: 7},
+      {gid: 'Field:p:f', type: 'Field', objectId: 'f', parentGid: 9},
+      {gid: 'Entity:p:e', type: 'Entity', objectId: 'e', layer: {}}],
+    relations: [null, 'x', 5, {}, {type: 'contains', from: {}, to: []}]},
+    {meta: null, objects: [], relations: []}];
+  garbage.forEach((doc) => {
+    const result = validateMetadataDoc(doc);
+    assert.equal(result.ok, false);
+    assert.ok(Array.isArray(result.errors) && result.errors.length > 0);
+  });
+});
+
+test('真实导出（含 null 元素、无字段实体、多层关联）仍通过加强后的校验', () => {
+  const project = makeProject();
+  project.entities.push(null, {id: 'p2', defKey: 'empty_table', defName: '空表'});
+  project.conceptEntities.unshift(null);
+  assert.deepEqual(validateMetadataDoc(exportModelMetadata(project, {generatedAt: 'T1', projectFile: 'x.pdma.json'})),
+    {ok: true, errors: []});
 });
 
 console.log(`\nformat-test: ${passed} passed, ${failed} failed`);

@@ -6,8 +6,10 @@ const fs = require('fs');
 const assert = require('assert/strict');
 const {loadEsModule, PROJECT_ROOT} = require('../metrics/loader.cjs');
 
-const {sidecarPathFor, writeModelSidecar, readSidecarProjectId} =
-  loadEsModule(path.join(PROJECT_ROOT, 'src', 'lib', 'metadata', 'sidecar.js')).exports;
+const {
+  sidecarPathFor, writeModelSidecar, readSidecarProjectId, removeModelSidecar, moveModelSidecar,
+  sidecarErrorReason,
+} = loadEsModule(path.join(PROJECT_ROOT, 'src', 'lib', 'metadata', 'sidecar.js')).exports;
 const {validateMetadataDoc} =
   loadEsModule(path.join(PROJECT_ROOT, 'src', 'lib', 'metadata', 'index.js')).exports;
 
@@ -199,6 +201,139 @@ test('readSidecarProjectId：不存在、损坏、projectId 不可用或缺 fs �
   assert.equal(await readSidecarProjectId('/a/b/x.pdma.json', {fs: fakeFs}), 'keep');
   assert.equal(await readSidecarProjectId('/a/b/x.pdma.json', {}), null);
   assert.equal(await readSidecarProjectId('', {fs: fakeFs}), null);
+});
+
+// —— 批次 E 修复波（R-E-F1）：projectFile、紧凑 JSON、ID 形态、旁路文件生命周期、失败原因 ——
+
+test('writeModelSidecar：meta.projectFile 为工程文件名（POSIX 与 Windows 路径）', async () => {
+  const fakeFs = makeFakeFs();
+  await writeModelSidecar('/a/b/订单.pdma.json', makeProject(), {fs: fakeFs, now});
+  assert.equal(JSON.parse(fakeFs.files.get('/a/b/订单.metadata.json')).meta.projectFile, '订单.pdma.json');
+  await writeModelSidecar('C:\\w\\库存.pdma.json', makeProject(), {fs: fakeFs, now});
+  assert.equal(JSON.parse(fakeFs.files.get('C:\\w\\库存.metadata.json')).meta.projectFile, '库存.pdma.json');
+});
+
+test('writeModelSidecar：实体超过 1000 张时写紧凑 JSON，否则带缩进', async () => {
+  const many = Array.from({length: 1001}, (_, i) => ({id: `e${i}`, defKey: `t${i}`, fields: []}));
+  const fakeFs = makeFakeFs();
+  await writeModelSidecar('/a/big.pdma.json', makeProject({entities: many}), {fs: fakeFs, now});
+  const big = fakeFs.files.get('/a/big.metadata.json');
+  assert.equal(big.indexOf('\n'), -1);
+  assert.equal(JSON.parse(big).objects.length, 1001);
+  await writeModelSidecar('/a/small.pdma.json', makeProject({entities: many.slice(0, 1000)}), {fs: fakeFs, now});
+  assert.ok(fakeFs.files.get('/a/small.metadata.json').indexOf('\n  ') > 0);
+});
+
+const sidecarWith = meta => JSON.stringify({meta: {formatVersion: 1, ...meta}, objects: [], relations: []});
+
+test('readSidecarProjectId：只沿用形如 ID 的 projectId（≤64 位，仅字母数字 _ -）', async () => {
+  require(path.join(PROJECT_ROOT, 'src', 'lib', 'Math.js'));
+  const uuid = Math.uuid();
+  assert.match(uuid, /^[A-Za-z0-9_-]+$/);
+  const fakeFs = makeFakeFs();
+  const file = '/a/x.metadata.json';
+  const cases = [
+    [uuid, uuid], ['a'.repeat(64), 'a'.repeat(64)], ['ok_ID-1', 'ok_ID-1'],
+    ['a'.repeat(65), null], ['has space', null], ['订单', null], ['a/b', null], [42, null],
+  ];
+  for (const [projectId, expected] of cases) {
+    fakeFs.files.set(file, sidecarWith({projectId}));
+    assert.equal(await readSidecarProjectId('/a/x.pdma.json', {fs: fakeFs}), expected, String(projectId));
+  }
+});
+
+test('readSidecarProjectId：projectFile 指向其他工程文件时不沿用；旧版无 projectFile 照常沿用', async () => {
+  const fakeFs = makeFakeFs();
+  fakeFs.files.set('/a/x.metadata.json', sidecarWith({projectId: 'P1', projectFile: 'x.json'}));
+  assert.equal(await readSidecarProjectId('/a/x.pdma.json', {fs: fakeFs}), null);
+  assert.equal(await readSidecarProjectId('/a/x.json', {fs: fakeFs}), 'P1');
+  fakeFs.files.set('/a/x.metadata.json', sidecarWith({projectId: 'P1'}));
+  assert.equal(await readSidecarProjectId('/a/x.pdma.json', {fs: fakeFs}), 'P1');
+});
+
+test('removeModelSidecar：删除属于该工程的旁路文件；不存在时 ok 且不抛', async () => {
+  const fakeFs = makeFakeFs();
+  await writeModelSidecar('/a/订单.pdma.json', makeProject(), {fs: fakeFs, now});
+  assert.deepEqual(await removeModelSidecar('/a/订单.pdma.json', {fs: fakeFs}),
+    {ok: true, path: '/a/订单.metadata.json'});
+  assert.equal(fakeFs.files.size, 0);
+  assert.deepEqual(await removeModelSidecar('/a/订单.pdma.json', {fs: fakeFs}), {ok: true, skipped: true});
+});
+
+test('removeModelSidecar：旧版（无 projectFile）或损坏的旁路文件同样删除；属于其他工程文件时保留', async () => {
+  const fakeFs = makeFakeFs();
+  fakeFs.files.set('/a/x.metadata.json', sidecarWith({projectId: 'P1'}));
+  assert.equal((await removeModelSidecar('/a/x.pdma.json', {fs: fakeFs})).ok, true);
+  assert.equal(fakeFs.files.size, 0);
+  fakeFs.files.set('/a/x.metadata.json', '{broken');
+  await removeModelSidecar('/a/x.pdma.json', {fs: fakeFs});
+  assert.equal(fakeFs.files.size, 0);
+  fakeFs.files.set('/a/x.metadata.json', sidecarWith({projectId: 'P1', projectFile: 'x.json'}));
+  assert.deepEqual(await removeModelSidecar('/a/x.pdma.json', {fs: fakeFs}), {ok: true, skipped: true});
+  assert.equal(fakeFs.files.has('/a/x.metadata.json'), true);
+});
+
+test('removeModelSidecar：unlink 失败或缺 fs 时返回 ok:false 不抛', async () => {
+  const fakeFs = makeFakeFs();
+  fakeFs.files.set('/a/x.metadata.json', sidecarWith({projectId: 'P1'}));
+  fakeFs.unlink = async () => { throw new Error('EPERM: unlink'); };
+  const result = await removeModelSidecar('/a/x.pdma.json', {fs: fakeFs});
+  assert.equal(result.ok, false);
+  assert.match(result.error, /EPERM/);
+  assert.equal((await removeModelSidecar('/a/x.pdma.json', {})).ok, false);
+  assert.equal((await removeModelSidecar(null, {fs: fakeFs})).ok, false);
+});
+
+test('moveModelSidecar：迁到新工程旁，更新 projectFile/projectName，内容与 contentHash 不变，删除旧文件', async () => {
+  const fakeFs = makeFakeFs();
+  await writeModelSidecar('/a/订单.pdma.json', makeProject(), {fs: fakeFs, now});
+  const before = JSON.parse(fakeFs.files.get('/a/订单.metadata.json'));
+  const result = await moveModelSidecar('/a/订单.pdma.json', '/b/销售订单.pdma.json',
+    {fs: fakeFs, projectName: '销售订单'});
+  assert.deepEqual(result, {ok: true, path: '/b/销售订单.metadata.json'});
+  assert.deepEqual([...fakeFs.files.keys()], ['/b/销售订单.metadata.json']);
+  const after = JSON.parse(fakeFs.files.get('/b/销售订单.metadata.json'));
+  assert.equal(after.meta.projectFile, '销售订单.pdma.json');
+  assert.equal(after.meta.projectName, '销售订单');
+  assert.equal(after.meta.projectId, before.meta.projectId);
+  assert.equal(after.meta.contentHash, before.meta.contentHash);
+  assert.deepEqual(after.objects, before.objects);
+  assert.equal(validateMetadataDoc(after).ok, true);
+});
+
+test('moveModelSidecar：旧旁路文件不存在、路径相同或属于其他工程文件时跳过', async () => {
+  const fakeFs = makeFakeFs();
+  assert.deepEqual(await moveModelSidecar('/a/x.pdma.json', '/b/x.pdma.json', {fs: fakeFs}),
+    {ok: true, skipped: true});
+  fakeFs.files.set('/a/x.metadata.json', sidecarWith({projectId: 'P1', projectFile: 'x.json'}));
+  assert.deepEqual(await moveModelSidecar('/a/x.pdma.json', '/b/x.pdma.json', {fs: fakeFs}),
+    {ok: true, skipped: true});
+  assert.deepEqual(await moveModelSidecar('/a/x.json', '/a/x.pdma.json', {fs: fakeFs}),
+    {ok: true, skipped: true});
+  assert.deepEqual([...fakeFs.files.keys()], ['/a/x.metadata.json']);
+});
+
+test('moveModelSidecar：损坏的旧旁路文件直接删除；写新文件失败时也删除旧文件并返回 ok:false 不抛', async () => {
+  const fakeFs = makeFakeFs();
+  fakeFs.files.set('/a/x.metadata.json', '{broken');
+  const r1 = await moveModelSidecar('/a/x.pdma.json', '/b/y.pdma.json', {fs: fakeFs});
+  assert.equal(r1.ok, true);
+  assert.equal(fakeFs.files.size, 0);
+  const failing = makeFakeFs({rename: true});
+  failing.files.set('/a/x.metadata.json', sidecarWith({projectId: 'P1', projectFile: 'x.pdma.json'}));
+  const r2 = await moveModelSidecar('/a/x.pdma.json', '/b/y.pdma.json', {fs: failing});
+  assert.equal(r2.ok, false);
+  assert.match(r2.error, /EPERM/);
+  assert.equal(failing.files.size, 0, '不得残留旧旁路文件或临时文件');
+});
+
+test('sidecarErrorReason：常见失败映射为可读原因键，其余返回 null', () => {
+  assert.equal(sidecarErrorReason('DUPLICATE_GID'), 'duplicateGid');
+  assert.equal(sidecarErrorReason('METADATA_ID_REQUIRED'), 'metadataIdRequired');
+  assert.equal(sidecarErrorReason('EACCES: permission denied, open'), 'noPermission');
+  assert.equal(sidecarErrorReason('EPERM: operation not permitted'), 'noPermission');
+  assert.equal(sidecarErrorReason('ENOSPC: no space'), null);
+  assert.equal(sidecarErrorReason(undefined), null);
 });
 
 // —— saveProject 接线源码断言 ——

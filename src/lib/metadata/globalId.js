@@ -1,7 +1,7 @@
 // 元数据层（纯逻辑）：全局 ID 与项目 metadataId。
 // 全局 ID 格式：`${type}:${projectId}:${objectId}`，三段均为非空且不含 ':' 的字符串。
 // 项目 metadataId 由调用方注入的 newId() 生成（生产用 src/lib/Math.js 的 Math.uuid），本模块不依赖 Math.js。
-// 注：构建链不识别 ??，使用 == null 风格。
+// 注：构建链不识别空值合并运算符，使用 == null 风格。
 
 const SEPARATOR = ':';
 

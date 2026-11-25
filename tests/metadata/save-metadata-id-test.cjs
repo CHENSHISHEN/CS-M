@@ -1,5 +1,6 @@
-// 保存时项目 metadataId 稳定性测试（Task E.3 修复 R-E3-2）：真实运行 src/actions/core/index.js 的
-// saveProject thunk 与 src/reducers/core/index.js 的 reducer；落盘、历史、加载提示等外部依赖用桩替换，
+// 保存时项目 metadataId 稳定性测试（Task E.3 修复 R-E3-2；批次 E 修复波 R-E-F1）：真实运行
+// src/actions/core/index.js 的 saveProject / autoSaveProject / createProject / removeProject / renameProject
+// thunk 与 src/reducers/core/index.js 的 reducer；落盘、历史、加载提示等外部依赖用桩替换，
 // fs 为内存假实现（fs.promises 风格）。
 // 复跑：node tests/metadata/save-metadata-id-test.cjs（仓库根目录）。
 const path = require('path');
@@ -40,7 +41,8 @@ const setup = () => {
   const disk = new Map(); // 工程文件路径 → 每次保存写入的数据（克隆）列表
   const files = new Map(); // 假 fs 中的文件（旁路文件）
   const notices = [];
-  const hooks = {beforeSaveResolves: null, saveAsPath: '/p/new.pdma.json'};
+  const hooks = {beforeSaveResolves: null, saveAsPath: '/p/new.pdma.json', fsFail: {}};
+  const deleted = [];
   let uuidCount = 0;
   Math.uuid = () => {
     uuidCount += 1;
@@ -48,8 +50,15 @@ const setup = () => {
   };
   const fakeFs = {
     async writeFile(file, content) { files.set(file, String(content)); },
-    async rename(from, to) { files.set(to, files.get(from)); files.delete(from); },
-    async unlink(file) { files.delete(file); },
+    async rename(from, to) {
+      if (hooks.fsFail.rename) throw new Error('EPERM: operation not permitted, rename');
+      files.set(to, files.get(from));
+      files.delete(from);
+    },
+    async unlink(file) {
+      if (!files.has(file)) throw new Error(`ENOENT: ${file}`);
+      files.delete(file);
+    },
     async readFile(file) {
       if (!files.has(file)) throw new Error(`ENOENT: ${file}`);
       return files.get(file);
@@ -60,7 +69,15 @@ const setup = () => {
     disk.get(file).push(clone(data));
   };
   const middle = {
-    saveJsonPromise: async () => {},
+    saveJsonPromise: async (file, data) => { record(file, typeof data === 'string' ? JSON.parse(data) : data); },
+    openFileOrDirPath: async () => '/p',
+    ensureDirectoryExistence: () => {},
+    dirSplicing: (dir, name) => path.posix.join(dir, name),
+    fileExists: file => disk.has(file),
+    deleteFile: (file) => { deleted.push(file); disk.delete(file); },
+    extractFile: async file => JSON.stringify((disk.get(file) || [{}]).slice(-1)[0]),
+    renameVersion: () => () => {},
+    renameBackupAllFile: () => () => {},
     saveProjectVersion: async (info, data) => {
       if (hooks.beforeSaveResolves) await hooks.beforeSaveResolves();
       record(info, data);
@@ -87,7 +104,7 @@ const setup = () => {
     '../config': {
       addHistory: (data, cb) => () => cb(),
       removeHistory: () => () => {},
-      updateHistory: () => () => {},
+      updateHistory: (oldHistory, newHistory, cb) => () => cb && cb(),
     },
     '../../lang': {},
     '../../../profile': {projectSuffix: 'pdma'},
@@ -102,7 +119,8 @@ const setup = () => {
     '../../lib/metadata': metadata,
     '../../components': {
       Message: {warring: (opts) => notices.push(opts)},
-      FormatMessage: {string: ({id}) => id},
+      // 带 error 参数时拼出“文案键|原因”，便于断言提示内容
+      FormatMessage: {string: ({id, data}) => (data && data.error != null ? `${id}|${data.error}` : id)},
     },
   });
   const reducer = evalModule('src/reducers/core/index.js', {'../../actions/core': actions}).default;
@@ -123,7 +141,7 @@ const setup = () => {
     return raw == null ? null : JSON.parse(raw).meta.projectId;
   };
   return {
-    actions, dispatch, getState, save, disk, files, notices, hooks, sidecarId,
+    actions, dispatch, getState, save, disk, files, notices, hooks, sidecarId, deleted,
     uuidCalls: () => uuidCount,
   };
 };
@@ -168,7 +186,8 @@ test('落盘窗口内 redux 被替换：新变更保留、并入本次 ID 且保
   const afterFirst = env.getState().core.data;
   assert.equal(afterFirst.metadataId, 'UUID1', 'redux 须带上本次落盘的 ID');
   assert.equal(afterFirst.entities.length, 2, 'redux 须保留保存期间的新变更');
-  assert.notEqual(afterFirst, newer, '只合并 ID，不替换为已存快照');
+  assert.notEqual(afterFirst, newer, 'ID 以新对象并入，不就地修改保存期间的新数据');
+  assert.equal('metadataId' in newer, false, '保存期间的新数据对象不得被改写');
 
   const second = await env.save(afterFirst);
   assert.equal(second.ok, true);
@@ -263,6 +282,191 @@ test('画图项目：补 metadataId 但不写旁路文件、不提示', async ()
   assert.equal(env.disk.get(INFO)[0].metadataId, 'UUID1');
   assert.equal(env.files.size, 0);
   assert.equal(env.notices.length, 0);
+});
+
+// —— 批次 E 修复波（R-E-F1）——
+
+// 让第一个落盘操作卡在闸门上，以便在其后排队并在执行前切换项目
+const gateFirstWrite = (env) => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  env.hooks.beforeSaveResolves = async () => {
+    env.hooks.beforeSaveResolves = null;
+    await gate;
+  };
+  return () => release();
+};
+
+test('I-1 保存排在自动保存之后、执行前切换到项目 B：A 用自己的身份，B 的 redux 不被改动', async () => {
+  const env = setup();
+  // A 的旁路文件记录了 A 的身份；redux 与保存参数都不带 ID（排队时捕获的旧数据）
+  env.files.set(SIDECAR, JSON.stringify({meta: {formatVersion: 1, projectId: 'A-ID'}, objects: [], relations: []}));
+  openProject(env, makeData());
+  const release = gateFirstWrite(env);
+  const auto = env.dispatch(env.actions.autoSaveProject(makeData()));
+  const saving = env.save(makeData());
+  const b = makeData({name: 'B', metadataId: 'B-ID'});
+  openProject(env, b, '/p/B.pdma.json');
+  release();
+  await auto;
+  const result = await saving;
+  assert.equal(result.ok, true);
+  const writes = env.disk.get(INFO);
+  assert.equal(writes.length, 2);
+  assert.equal(writes[0].metadataId, undefined, '自动保存不得借用 B 的 ID');
+  assert.equal(writes[1].metadataId, 'A-ID', '保存须用 A 自己的身份');
+  assert.equal(env.sidecarId(SIDECAR), 'A-ID');
+  const core = env.getState().core;
+  assert.equal(core.info, '/p/B.pdma.json');
+  assert.equal(core.data, b, 'B 的 redux 数据不得被 A 的快照替换或改写');
+  assert.equal(b.metadataId, 'B-ID');
+  assert.equal(env.uuidCalls(), 0);
+});
+
+test('I-1 同上但 A 无任何既有 ID：A 生成自己的新 ID，不借用 B 的', async () => {
+  const env = setup();
+  openProject(env, makeData());
+  const release = gateFirstWrite(env);
+  const auto = env.dispatch(env.actions.autoSaveProject(makeData()));
+  const saving = env.save(makeData());
+  const b = makeData({name: 'B', metadataId: 'B-ID'});
+  openProject(env, b, '/p/B.pdma.json');
+  release();
+  await auto;
+  await saving;
+  assert.equal(env.disk.get(INFO)[1].metadataId, 'UUID1');
+  assert.equal(env.sidecarId(SIDECAR), 'UUID1');
+  assert.equal(env.getState().core.data, b);
+});
+
+test('I-1 另存为排队、执行前切换到 B：B 的 info 与数据都不被改动', async () => {
+  const env = setup();
+  openProject(env, makeData({metadataId: 'A-ID'}));
+  const release = gateFirstWrite(env);
+  const auto = env.dispatch(env.actions.autoSaveProject(env.getState().core.data));
+  const saving = env.save(env.getState().core.data, true);
+  const b = makeData({name: 'B', metadataId: 'B-ID'});
+  openProject(env, b, '/p/B.pdma.json');
+  release();
+  await auto;
+  assert.equal((await saving).ok, true);
+  assert.equal(env.disk.get('/p/new.pdma.json')[0].metadataId, 'A-ID');
+  assert.equal(env.sidecarId('/p/new.metadata.json'), 'A-ID');
+  const core = env.getState().core;
+  assert.equal(core.info, '/p/B.pdma.json');
+  assert.equal(core.data, b);
+});
+
+test('M-2 自动保存：参数无 ID 而同一项目的 redux 有 ID 时沿用；自动保存从不生成 ID', async () => {
+  const env = setup();
+  openProject(env, makeData({metadataId: 'A-ID'}));
+  assert.equal(await env.dispatch(env.actions.autoSaveProject(makeData())), true);
+  assert.equal(env.disk.get(INFO)[0].metadataId, 'A-ID');
+  const bare = setup();
+  openProject(bare, makeData());
+  await bare.dispatch(bare.actions.autoSaveProject(makeData()));
+  assert.equal('metadataId' in bare.disk.get(INFO)[0], false);
+  assert.equal(bare.uuidCalls(), 0);
+  // redux 中的 ID 不可用（含 ':'）时不沿用
+  const bad = setup();
+  openProject(bad, makeData({metadataId: 'a:b'}));
+  await bad.dispatch(bad.actions.autoSaveProject(makeData()));
+  assert.equal('metadataId' in bad.disk.get(INFO)[0], false);
+});
+
+test('旁路文件 rename 抛错：保存仍成功，只提示一次且原因可读', async () => {
+  const env = setup();
+  openProject(env, makeData());
+  env.hooks.fsFail.rename = true;
+  const first = await env.save(env.getState().core.data);
+  assert.equal(first.ok, true);
+  assert.equal(first.error, undefined);
+  assert.equal(env.disk.get(INFO).length, 1);
+  assert.equal(env.notices.length, 1);
+  assert.equal(env.notices[0].title, 'metadata.sidecarWriteFailed|metadata.sidecarReason.noPermission');
+  const second = await env.save(env.getState().core.data);
+  assert.equal(second.ok, true);
+  assert.equal(env.notices.length, 1, '同一工程路径本次会话只提示一次');
+  assert.equal([...env.files.keys()].length, 0, '不得残留临时文件');
+});
+
+test('旁路文件因字段 ID 重复被拒：提示显示可读原因而非错误码', async () => {
+  const env = setup();
+  openProject(env, makeData({entities: [
+    {id: 'e1', defKey: 'a', fields: [{id: 'dup', defKey: 'x'}]},
+    {id: 'e2', defKey: 'b', fields: [{id: 'dup', defKey: 'y'}]},
+  ]}));
+  assert.equal((await env.save(env.getState().core.data)).ok, true);
+  assert.equal(env.notices[0].title, 'metadata.sidecarWriteFailed|metadata.sidecarReason.duplicateGid');
+});
+
+test('旁路文件兜底只用于数据项目：画图项目旁即使有旁路文件也不沿用其 ID', async () => {
+  const env = setup();
+  env.files.set(SIDECAR, JSON.stringify({meta: {formatVersion: 1, projectId: 'DATA-ID'}, objects: [], relations: []}));
+  openProject(env, {name: '图', module: 'drawing', drawings: []});
+  await env.save(env.getState().core.data);
+  assert.equal(env.disk.get(INFO)[0].metadataId, 'UUID1');
+});
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+test('createProject：新项目带新生成的 metadataId，并覆盖同名位置残留的旧旁路文件', async () => {
+  const env = setup();
+  env.files.set(SIDECAR, JSON.stringify({meta: {formatVersion: 1, projectId: 'DEAD-ID'}, objects: [], relations: []}));
+  await env.dispatch(env.actions.createProject({name: '订单'}, '/p', 'create'));
+  const created = env.disk.get(INFO)[0];
+  assert.equal(created.metadataId, 'UUID1');
+  assert.equal(env.getState().core.data.metadataId, 'UUID1');
+  assert.equal(env.sidecarId(SIDECAR), 'UUID1');
+  // 之后保存沿用新 ID，不再被残留旁路文件带偏
+  await env.save(env.getState().core.data);
+  assert.equal(env.disk.get(INFO)[1].metadataId, 'UUID1');
+  assert.equal(env.uuidCalls(), 1);
+});
+
+test('createProject：调用方已给出 metadataId 时保留；非数据项目不写旁路文件', async () => {
+  const env = setup();
+  await env.dispatch(env.actions.createProject({name: '订单', module: 'drawing', metadataId: 'GIVEN'}, '/p', 'create'));
+  assert.equal(env.disk.get(INFO)[0].metadataId, 'GIVEN');
+  assert.equal(env.files.size, 0);
+  assert.equal(env.uuidCalls(), 0);
+});
+
+test('removeProject：删除工程文件的同时删除旁路文件；旁路文件不存在不报错', async () => {
+  const env = setup();
+  openProject(env, makeData());
+  await env.save(env.getState().core.data);
+  assert.equal(env.files.has(SIDECAR), true);
+  await env.dispatch(env.actions.removeProject({path: INFO, name: '订单'}, 'remove'));
+  assert.deepEqual(env.deleted, [INFO]);
+  assert.equal(env.files.has(SIDECAR), false);
+  await env.dispatch(env.actions.removeProject({path: '/p/无旁路.pdma.json'}, 'remove'));
+  await flush();
+});
+
+test('renameProject 移动：旁路文件随工程迁移并更新 projectFile；旧位置不留孤儿', async () => {
+  const env = setup();
+  openProject(env, makeData());
+  await env.save(env.getState().core.data);
+  const ok = await env.dispatch(env.actions.renameProject(
+    {name: '销售订单', path: '/q'}, {name: '订单', path: INFO}, 'rename', {path: INFO}));
+  assert.equal(ok, true);
+  assert.equal(env.files.has(SIDECAR), false);
+  const moved = JSON.parse(env.files.get('/q/销售订单.metadata.json'));
+  assert.equal(moved.meta.projectId, 'UUID1');
+  assert.equal(moved.meta.projectFile, '销售订单.pdma.json');
+  assert.equal(moved.meta.projectName, '销售订单');
+});
+
+test('renameProject 移动时旁路文件迁移失败：改名照常成功，旧旁路文件被删除', async () => {
+  const env = setup();
+  openProject(env, makeData());
+  await env.save(env.getState().core.data);
+  env.hooks.fsFail.rename = true;
+  const ok = await env.dispatch(env.actions.renameProject(
+    {name: '销售订单', path: '/q'}, {name: '订单', path: INFO}, 'rename', {path: INFO}));
+  assert.equal(ok, true);
+  assert.equal(env.files.size, 0);
 });
 
 (async () => {
