@@ -23,7 +23,7 @@ import * as template from '../../lib/template';
 import {compareVersion} from '../../lib/update';
 import {EDIT, READING} from '../../lib/variable';
 import '../../lib/Math';
-import {ensureProjectMetadataId, writeModelSidecar} from '../../lib/metadata';
+import {ensureProjectMetadataId, writeModelSidecar, readSidecarProjectId} from '../../lib/metadata';
 import { Message, FormatMessage } from '../../components';
 
 /*
@@ -164,15 +164,41 @@ const reportSidecarResult = (projectPath, result) => {
   }
 };
 
+// 项目身份（metadataId）在保存队列内确定，避免每次调用各自生成导致漂移。优先级：
+// 当前 redux 数据 → 本次保存参数 → （普通保存）工程旁已有旁路文件的 projectId → 新生成。
+// 旁路文件兜底覆盖“恢复无 ID 的旧版本/备份后保存”；读取失败视为无旁路文件，不阻塞保存。
+const hasMetadataId = value => typeof value === 'string' && value !== '';
+const resolveSaveMetadataId = async (current, data, saveAs, info) => {
+  if (hasMetadataId(current?.metadataId)) return current.metadataId;
+  if (hasMetadataId(data?.metadataId)) return data.metadataId;
+  if (!saveAs && info) return readSidecarProjectId(info, {fs: fs.promises});
+  return null;
+};
+
+// 保存成功后的 redux 发布：引用未变则发布 canonical 已存快照；落盘窗口内 redux 已被
+// 其他入口更新时不覆盖新变更（保持脏状态），只把本次落盘使用的 metadataId 并入当前数据，
+// 使下次保存沿用同一身份。项目已切换（info 变化）时不动。
+const publishSavedProject = (dispatch, getState, dataAtSaveStart, tempData, info) => {
+  const core = getState()?.core || {};
+  if (core.data === dataAtSaveStart) {
+    dispatch(saveProjectSuccess(tempData));
+    return;
+  }
+  const current = core.data;
+  if (current && typeof current === 'object' && core.info === info
+    && current.metadataId !== tempData.metadataId) {
+    dispatch(updateProject({...current, metadataId: tempData.metadataId}));
+  }
+};
+
 export const saveProject = (data, title, saveAs, callback) => {
   const time = moment().format('YYYY-M-D HH:mm:ss');
-  // 所有模块的项目文件都补稳定的 metadataId（补上的 ID 进入本次保存的数据）
-  const {dataSource: tempData} = ensureProjectMetadataId({
+  const baseData = {
     ...data,
     createdTime: saveAs ? time : data.createdTime || time,
     updatedTime: time,
     version,
-  }, () => Math.uuid());
+  };
   return (dispatch, getState) => {
     const {info, mode} = getState()?.core || {};
     if (mode === READING) {
@@ -188,6 +214,10 @@ export const saveProject = (data, title, saveAs, callback) => {
       const dataAtSaveStart = getState()?.core?.data;
       let error;
       try {
+        // 所有模块的项目文件都带稳定的 metadataId（补上的 ID 进入本次保存的数据）
+        const knownId = await resolveSaveMetadataId(dataAtSaveStart, data, saveAs, info);
+        const {dataSource: tempData} = ensureProjectMetadataId(
+          hasMetadataId(knownId) ? {...baseData, metadataId: knownId} : baseData, () => Math.uuid());
         if (saveAs) {
           const getName = p => basename(p, '.json').split('.')[0];
           const path = await saveJsonPromiseAs(tempData, (d, f) => {
@@ -202,9 +232,7 @@ export const saveProject = (data, title, saveAs, callback) => {
           tempData.name = name;
           trackProjectVersion(path, tempData);
           setMemoryCache('data', tempData);
-          if (getState()?.core?.data === dataAtSaveStart) {
-            dispatch(saveProjectSuccess(tempData));
-          }
+          publishSavedProject(dispatch, getState, dataAtSaveStart, tempData, info);
           dispatch(updateProjectInfo(path));
           // 旁路文件跟随另存为后的新路径
           reportSidecarResult(path, await writeModelSidecar(path, tempData, sidecarOptions()));
@@ -212,9 +240,7 @@ export const saveProject = (data, title, saveAs, callback) => {
           await saveProjectVersion(info, tempData, tempData.entities?.length > 1000);
           await withCallback(cb => getBackupAllFile({info, data: tempData}, cb));
           setMemoryCache('data', tempData);
-          if (getState()?.core?.data === dataAtSaveStart) {
-            dispatch(saveProjectSuccess(tempData));
-          }
+          publishSavedProject(dispatch, getState, dataAtSaveStart, tempData, info);
           reportSidecarResult(info, await writeModelSidecar(info, tempData, sidecarOptions()));
         }
       } catch (err) {

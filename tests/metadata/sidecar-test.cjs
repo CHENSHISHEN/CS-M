@@ -6,7 +6,7 @@ const fs = require('fs');
 const assert = require('assert/strict');
 const {loadEsModule, PROJECT_ROOT} = require('../metrics/loader.cjs');
 
-const {sidecarPathFor, writeModelSidecar} =
+const {sidecarPathFor, writeModelSidecar, readSidecarProjectId} =
   loadEsModule(path.join(PROJECT_ROOT, 'src', 'lib', 'metadata', 'sidecar.js')).exports;
 const {validateMetadataDoc} =
   loadEsModule(path.join(PROJECT_ROOT, 'src', 'lib', 'metadata', 'index.js')).exports;
@@ -38,6 +38,11 @@ const makeFakeFs = (failures = {}) => {
       if (!files.has(from)) throw new Error(`ENOENT: ${from}`);
       files.set(to, files.get(from));
       files.delete(from);
+    },
+    async readFile(file) {
+      calls.push(['readFile', file]);
+      if (!files.has(file)) throw new Error(`ENOENT: ${file}`);
+      return files.get(file);
     },
     async unlink(file) {
       calls.push(['unlink', file]);
@@ -100,6 +105,16 @@ test('writeModelSidecar：原子写——临时文件在同目录，随后 renam
   assert.equal(rename[2], '/a/b/订单.metadata.json');
   assert.notEqual(write[1], rename[2]);
   assert.equal(path.posix.dirname(write[1]), '/a/b');
+  // 点前缀隐藏临时文件（与 src/lib/json.js 的原子写一致）
+  assert.match(path.posix.basename(write[1]), /^\.订单\.metadata\.json\..+\.tmp$/);
+});
+
+test('writeModelSidecar：Windows 路径的临时文件同样在同目录且点前缀', async () => {
+  const fakeFs = makeFakeFs();
+  const result = await writeModelSidecar('C:\\w\\订单.pdma.json', makeProject(), {fs: fakeFs, now});
+  assert.equal(result.ok, true);
+  const [write] = fakeFs.calls;
+  assert.ok(write[1].startsWith('C:\\w\\.订单.metadata.json.'), write[1]);
 });
 
 test('writeModelSidecar：module 缺失或为 data 均视为数据项目', async () => {
@@ -163,6 +178,29 @@ test('writeModelSidecar：缺 fs 或路径非法时返回 ok:false 而不抛', a
   assert.equal(r3.ok, false);
 });
 
+test('readSidecarProjectId：读取已有旁路文件的 meta.projectId', async () => {
+  const fakeFs = makeFakeFs();
+  await writeModelSidecar('/a/b/订单.pdma.json', makeProject(), {fs: fakeFs, now});
+  assert.equal(await readSidecarProjectId('/a/b/订单.pdma.json', {fs: fakeFs}), 'proj1');
+});
+
+test('readSidecarProjectId：不存在、损坏、projectId 不可用或缺 fs 时返回 null 不抛', async () => {
+  const fakeFs = makeFakeFs();
+  assert.equal(await readSidecarProjectId('/a/b/x.pdma.json', {fs: fakeFs}), null);
+  fakeFs.files.set('/a/b/x.metadata.json', '{not json');
+  assert.equal(await readSidecarProjectId('/a/b/x.pdma.json', {fs: fakeFs}), null);
+  fakeFs.files.set('/a/b/x.metadata.json', JSON.stringify({meta: {projectId: 'a:b'}}));
+  assert.equal(await readSidecarProjectId('/a/b/x.pdma.json', {fs: fakeFs}), null);
+  fakeFs.files.set('/a/b/x.metadata.json', JSON.stringify({meta: {projectId: ''}}));
+  assert.equal(await readSidecarProjectId('/a/b/x.pdma.json', {fs: fakeFs}), null);
+  fakeFs.files.set('/a/b/x.metadata.json', 'null');
+  assert.equal(await readSidecarProjectId('/a/b/x.pdma.json', {fs: fakeFs}), null);
+  fakeFs.files.set('/a/b/x.metadata.json', '\uFEFF' + JSON.stringify({meta: {projectId: 'keep'}}));
+  assert.equal(await readSidecarProjectId('/a/b/x.pdma.json', {fs: fakeFs}), 'keep');
+  assert.equal(await readSidecarProjectId('/a/b/x.pdma.json', {}), null);
+  assert.equal(await readSidecarProjectId('', {fs: fakeFs}), null);
+});
+
 // —— saveProject 接线源码断言 ——
 const coreSource = fs.readFileSync(path.join(PROJECT_ROOT, 'src', 'actions', 'core', 'index.js'), 'utf8');
 const saveProjectBody = (() => {
@@ -175,7 +213,7 @@ const saveProjectBody = (() => {
 test('saveProject：保存前用 ensureProjectMetadataId + Math.uuid 补 ID（对所有模块）', () => {
   const ensureAt = saveProjectBody.indexOf('ensureProjectMetadataId(');
   assert.ok(ensureAt >= 0, '未调用 ensureProjectMetadataId');
-  assert.match(saveProjectBody, /ensureProjectMetadataId\([^)]*\(\)\s*=>\s*Math\.uuid\(\)\)/);
+  assert.match(saveProjectBody, /ensureProjectMetadataId\([\s\S]*?\(\)\s*=>\s*Math\.uuid\(\)\)/);
   assert.ok(ensureAt < saveProjectBody.indexOf('saveJsonPromiseAs('), '补 ID 须在另存为之前');
   assert.ok(ensureAt < saveProjectBody.indexOf('saveProjectVersion('), '补 ID 须在普通保存之前');
 });

@@ -59,6 +59,7 @@ const TESTS = [
   {file: 'tests/metadata/global-id-test.cjs'},
   {file: 'tests/metadata/format-test.cjs'},
   {file: 'tests/metadata/sidecar-test.cjs'},
+  {file: 'tests/metadata/save-metadata-id-test.cjs'},
   {file: 'tests/test-navigation-guard.cjs'},
   {file: 'tests/test-drawing-persistence.cjs'},
   {file: 'tests/test-forward-errors.mjs'},
