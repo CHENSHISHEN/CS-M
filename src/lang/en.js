@@ -2246,6 +2246,12 @@ projectTemplate: {
             bindingCycle: 'This field endpoint would create a real compute cycle ({path}); split versions/steps or use another endpoint',
             bindingEndpointMissing: 'The binding endpoint does not exist in the current project ({ref}); restore the object or re-link explicitly',
             bindingStateInvalid: 'The binding state ({state}) does not allow this operation',
+            modelDocInvalid: 'The model metadata file is invalid ({code} at {path})',
+            modelSelfLink: 'A metrics library cannot link itself',
+            modelAlreadyLinked: 'This data project is already linked ({projectId}); a copied project file carries the same metadata ID and cannot be linked twice',
+            modelIdConflict: 'Model object ID conflicts with linked project ({projectId}): {ref}; usually a copied project whose IDs were not regenerated',
+            modelLinkNotFound: 'This data project is not linked: {projectId}',
+            linkIdentityMismatch: 'The metadata file does not belong to the linked data project ({projectId}); the project may have been moved, renamed or overwritten. Link it again',
         },
     },
     metadata: {

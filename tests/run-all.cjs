@@ -56,6 +56,7 @@ const TESTS = [
   {file: 'tests/metrics/discard-deprecate-test.cjs'},
   {file: 'tests/metrics/delete-impact-test.cjs'},
   {file: 'tests/metrics/readiness-test.cjs'},
+  {file: 'tests/metrics/project-test.cjs'},
   {file: 'tests/metadata/global-id-test.cjs'},
   {file: 'tests/metadata/format-test.cjs'},
   {file: 'tests/metadata/sidecar-test.cjs'},

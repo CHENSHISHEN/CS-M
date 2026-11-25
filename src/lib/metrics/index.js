@@ -17,3 +17,4 @@ export * from './lineage';
 export * from './readiness';
 export * from './persistence';
 export * from './audit';
+export * from './project';
