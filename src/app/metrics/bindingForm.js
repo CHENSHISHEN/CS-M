@@ -5,6 +5,8 @@
 // - 模型对象来自 buildMetricsModelView(project) 的三个集合（指标库快照），字段保持原列序；
 // - buildBindingPayload 只组装 createMetricBinding 的参数，必填缺失返回结构化错误（不抛）；
 //   写入一律由页面经工作台 runner（runMetricCommand）执行，不在这里改项目。
+// - R-G3-2：恢复旧面板的“业务概念”目标（targetKind:'concept'，仅语义映射、逻辑/概念层，无具体版本），
+//   并提供概念级关联与已解除关联的列表（版本目录里看不到这两类）。
 // 约定同 src/lib/metrics：不使用空值合并运算符，== null 风格。
 
 import {metricApi, listPublishedRevisionOptions} from './commands';
@@ -58,16 +60,29 @@ export const modelTargetOptions = (view) => {
   return options;
 };
 
-// 选定版本与对象层后可用的角色：本层允许，且该版本在该角色的目标版本内
-export const availableRoles = (source, revisionId, collection) => {
+// 业务概念目标（裁定 R-G3-2，沿用旧面板 targetKind:'concept'）：只能做语义映射，
+// 端点限逻辑/概念层（lib createMetricBinding 的 SEMANTIC_COLLECTIONS）
+export const CONCEPT_TARGET_COLLECTIONS = ['logicEntities', 'conceptEntities'];
+
+export const conceptOptions = source => (metricApi.readMetricPlatform(source).concepts || [])
+  .filter(concept => concept != null && isText(concept.id))
+  .map(concept => ({conceptId: concept.id,
+    label: `${concept.domain == null ? '' : concept.domain} / ${concept.name == null ? '' : concept.name}`}));
+
+// 选定目标与对象层后可用的角色：本层允许，且该版本在该角色的目标版本内；
+// 业务概念目标只有语义映射
+export const availableRoles = (source, revisionId, collection, targetKind) => {
   const roles = rolesForCollection(collection);
+  if (targetKind === 'concept') return roles.filter(role => role === 'SEMANTIC_MATCH');
   if (!isText(revisionId)) return roles;
   return roles.filter(role => targetRevisionOptions(source, role)
     .some(option => option.revisionId === revisionId));
 };
 
 export const emptyBindingForm = revisionId => ({
+  targetKind: 'revision',
   revisionId: isText(revisionId) ? revisionId : '',
+  conceptId: '',
   collection: '',
   objectId: '',
   fieldId: '',
@@ -96,6 +111,7 @@ const revisionOf = (source, revisionId) => (metricApi.readMetricPlatform(source)
 export const buildBindingPayload = (form, options) => {
   const f = form == null ? emptyBindingForm() : form;
   const source = options == null ? null : options.source;
+  if (f.targetKind === 'concept') return buildConceptPayload(f, source);
   const errors = [];
   if (!isText(f.revisionId)) errors.push(required('revisionId'));
   if (!isText(f.objectId)) errors.push(required('objectId'));
@@ -150,10 +166,53 @@ export const buildBindingPayload = (form, options) => {
     modelRef,
   };
   if (Object.keys(mapping).length) payload.mapping = mapping;
-  payload.evidence = isText(f.evidenceNote) ? {kind: 'manual', note: f.evidenceNote} : {kind: 'manual'};
-  payload.state = f.state === 'confirmed' ? 'confirmed' : 'suggested';
+  payload.evidence = evidenceOf(f);
+  payload.state = stateOf(f);
   return {ok: true, payload};
 };
+
+const evidenceOf = f => (isText(f.evidenceNote) ? {kind: 'manual', note: f.evidenceNote} : {kind: 'manual'});
+const stateOf = f => (f.state === 'confirmed' ? 'confirmed' : 'suggested');
+
+// 业务概念级语义映射：无具体版本，conceptId 必填；端点限逻辑/概念层，逻辑层可选字段
+const buildConceptPayload = (f, source) => {
+  const errors = [];
+  if (!isText(f.conceptId)) errors.push(required('conceptId'));
+  if (!isText(f.objectId)) errors.push(required('objectId'));
+  if (errors.length) return {ok: false, errors};
+  if (conceptOptions(source).every(option => option.conceptId !== f.conceptId)) {
+    return {ok: false, errors: [unknownRef('conceptId', f.conceptId)]};
+  }
+  const target = modelTargetOptions(source).filter(option => option.collection === f.collection
+    && option.objectId === f.objectId)[0];
+  if (target == null) return {ok: false, errors: [unknownRef('objectId', f.objectId)]};
+  if (!isText(f.role)) return {ok: false, errors: [required('role')]};
+  if (f.role !== 'SEMANTIC_MATCH' || CONCEPT_TARGET_COLLECTIONS.indexOf(target.collection) < 0) {
+    return {ok: false, errors: [invalid('role',
+      `concept targets only allow SEMANTIC_MATCH on logic/concept objects (got ${f.role} on ${target.collection})`)]};
+  }
+  const fieldId = target.collection === 'conceptEntities' || !isText(f.fieldId) ? null : f.fieldId;
+  if (fieldId != null && target.fields.every(field => field.fieldId !== fieldId)) {
+    return {ok: false, errors: [unknownRef('fieldId', fieldId)]};
+  }
+  const modelRef = {collection: target.collection, objectId: target.objectId};
+  if (fieldId != null) modelRef.fieldId = fieldId;
+  const payload = {role: 'SEMANTIC_MATCH', revisionId: null, conceptId: f.conceptId, definitionId: null, modelRef};
+  if (isText(f.description)) payload.mapping = {description: f.description};
+  payload.evidence = evidenceOf(f);
+  payload.state = stateOf(f);
+  return {ok: true, payload};
+};
+
+// 业务概念级绑定（无具体版本、带 metricConceptId）：按版本组织的目录里看不到，单独列出
+export const listConceptBindings = (source, options) => metricApi.listMetricBindings(source, {
+  role: 'SEMANTIC_MATCH',
+  includeReleased: options != null && options.includeReleased === true,
+}).filter(item => item.binding.metricRevisionId == null && item.binding.metricConceptId != null);
+
+// 某版本已解除的直接绑定（“查看已解除关联”）
+export const listReleasedRevisionBindings = (source, revisionId) => (isText(revisionId)
+  ? metricApi.listMetricBindings(source, {revisionId, state: 'released', includeReleased: true}) : []);
 
 // 每条绑定按状态可做的操作：
 // - 确认：建议态、端点仍在快照中、所指版本已发布（或无具体版本）；

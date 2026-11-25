@@ -4,7 +4,8 @@ import {metricApi, runMetricCommand} from './commands';
 import {renderKindBadge, renderBindingStateTag, renderRoleTag, renderErrorList} from './parts';
 import {
   availableRoles, bindingActionsOf, buildBindingPayload, emptyBindingForm, modelTargetOptions,
-  releaseImpactOf, targetRevisionOptions,
+  releaseImpactOf, targetRevisionOptions, conceptOptions, listConceptBindings,
+  listReleasedRevisionBindings, CONCEPT_TARGET_COLLECTIONS,
 } from './bindingForm';
 
 // 指标平台 M4B：模型关联页（替换 M2 的 PendingPage）。
@@ -21,6 +22,9 @@ import {
 //   表单规则见 ./bindingForm（沿用已移除的模型侧面板），写入一律经工作台 commandRunner
 //   （最新项目的模型视图 + mergeMetricsView 写回）；只读模式隐藏全部写操作；
 //   快照中已找不到的端点只显示“端点不在场”，不可确认/重连。
+// - R-G3-2：新建表单可选“业务概念”目标（仅语义映射、逻辑/概念层）；业务概念级关联（无具体版本）
+//   不在版本目录里，单列“业务概念级语义关联”分区，同样可确认/重连/解除；
+//   版本详情与概念分区都可“查看已解除关联”（released 历史可查）。
 // 与 src/lib/metrics 约定一致：不使用 ?? / ?.
 
 const DIAG_KEYS = {
@@ -177,7 +181,20 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
   const formTarget = modelTargets.filter(target => target.collection === form.collection
     && target.objectId === form.objectId)[0] || null;
   const formRoles = formTarget == null ? []
-    : availableRoles(source, form.revisionId, formTarget.collection);
+    : availableRoles(source, form.revisionId, formTarget.collection, form.targetKind);
+  const conceptTargets = useMemo(() => (manageBindings ? conceptOptions(source) : []),
+    [manageBindings, source, nonce]);
+  const formObjectTargets = form.targetKind === 'concept'
+    ? modelTargets.filter(target => CONCEPT_TARGET_COLLECTIONS.indexOf(target.collection) >= 0)
+    : modelTargets;
+  const [showReleased, setShowReleased] = useState(false);
+  const [showConceptReleased, setShowConceptReleased] = useState(false);
+  const conceptBindings = useMemo(() => listConceptBindings(source, {includeReleased: true}),
+    [source, nonce]);
+  const conceptActive = conceptBindings.filter(item => item.binding.state !== 'released');
+  const conceptReleased = conceptBindings.filter(item => item.binding.state === 'released');
+  const releasedOfRevision = useMemo(() => (revision == null ? []
+    : listReleasedRevisionBindings(source, revision.id)), [source, revision, nonce]);
   const formRevision = form.revisionId
     ? revisions.filter(item => item.id === form.revisionId)[0] || null : null;
   const formSpec = formRevision && formRevision.spec ? formRevision.spec : {};
@@ -192,19 +209,33 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
   const updateForm = (patch) => {
     setForm((pre) => {
       const next = {...pre, ...patch};
-      if (patch.objectId !== undefined && patch.objectId !== pre.objectId) {
+      // 切换目标类型：版本/概念互斥；概念目标只允许逻辑/概念层对象
+      if (patch.targetKind !== undefined && patch.targetKind !== pre.targetKind) {
+        next.revisionId = '';
+        next.conceptId = '';
+        if (next.targetKind === 'concept'
+          && CONCEPT_TARGET_COLLECTIONS.indexOf(next.collection) < 0) {
+          next.collection = '';
+          next.objectId = '';
+        }
+      }
+      if (next.objectId !== pre.objectId) {
         next.fieldId = '';
         next.timeFieldId = '';
       }
       const target = modelTargets.filter(item => item.collection === next.collection
         && item.objectId === next.objectId)[0];
-      const roles = target == null ? [] : availableRoles(source, next.revisionId, target.collection);
+      const roles = target == null ? []
+        : availableRoles(source, next.revisionId, target.collection, next.targetKind);
       if (roles.indexOf(next.role) < 0) next.role = roles.length ? roles[0] : '';
       return next;
     });
   };
   const openForm = () => {
-    const base = emptyBindingForm(revision == null ? '' : revision.id);
+    // 只预填可作为目标的已发布版本（聚焦未发布版本时留空，避免表单静默不可提交）
+    const preset = revision != null && revisionOptions.some(option => option.revisionId === revision.id)
+      ? revision.id : '';
+    const base = emptyBindingForm(preset);
     setForm(base);
     setFormBase(base);
     setFormErrors([]);
@@ -256,8 +287,10 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
       latest => metricApi.createMetricBinding(latest, built.payload));
     if (result && result.ok) {
       closeForm();
-      setSelected({definitionId: built.payload.definitionId, revisionId: built.payload.revisionId});
-      if (focus && focus.nonce && focus.nonce !== consumedNonce) setConsumedNonce(focus.nonce);
+      if (built.payload.revisionId != null) {
+        setSelected({definitionId: built.payload.definitionId, revisionId: built.payload.revisionId});
+        if (focus && focus.nonce && focus.nonce !== consumedNonce) setConsumedNonce(focus.nonce);
+      }
       setNonce(n => n + 1);
       Message.success({title: FormatMessage.string({id: 'metrics.binding.done.created'})});
     } else {
@@ -318,6 +351,10 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
             <FormatMessage id={COLLECTION_LAYER_KEYS[ref.collection]
               || 'metrics.model.physical'}/>
           </span>
+          {groupKey === 'concept' && item.metric.concept
+            ? <span className='chiner-metrics-tag' data-testid='metrics-model-concept'>
+              {`${item.metric.concept.domain || ''} / ${item.metric.concept.name || ''}`}
+            </span> : null}
           {renderRoleTag(binding.role)}
           {renderBindingStateTag(binding.state)}
           {item.fingerprintStatus === 'changed'
@@ -400,7 +437,28 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
         <FormatMessage id='metrics.binding.emptyTargets'/>
       </p>}
       <div className='chiner-metrics-binding-form-grid'>
-        <label data-error-path='revisionId'>
+        <label>
+          <span><FormatMessage id='metrics.binding.form.targetKind'/></span>
+          <select
+            data-testid='metrics-binding-form-target-kind'
+            value={form.targetKind}
+            onChange={e => updateForm({targetKind: e.target.value})}>
+            <option value='revision'>{FormatMessage.string({id: 'metrics.binding.form.targetRevision'})}</option>
+            <option value='concept'>{FormatMessage.string({id: 'metrics.binding.form.targetConcept'})}</option>
+          </select>
+        </label>
+        {form.targetKind === 'concept' ? <label data-error-path='conceptId'>
+          <span><FormatMessage id='metrics.binding.form.concept'/></span>
+          <select
+            data-testid='metrics-binding-form-concept'
+            value={form.conceptId}
+            onChange={e => updateForm({conceptId: e.target.value})}>
+            <option value=''>{FormatMessage.string({id: 'metrics.binding.form.selectConcept'})}</option>
+            {conceptTargets.map(option => <option key={option.conceptId} value={option.conceptId}>
+              {option.label}
+            </option>)}
+          </select>
+        </label> : <label data-error-path='revisionId'>
           <span><FormatMessage id='metrics.binding.form.revision'/></span>
           <select
             data-testid='metrics-binding-form-revision'
@@ -411,7 +469,7 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
               {option.label}
             </option>)}
           </select>
-        </label>
+        </label>}
         <label data-error-path='objectId'>
           <span><FormatMessage id='metrics.binding.form.object'/></span>
           <select
@@ -424,7 +482,7 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
                 : {collection: target.collection, objectId: target.objectId});
             }}>
             <option value=''>{FormatMessage.string({id: 'metrics.binding.form.selectObject'})}</option>
-            {modelTargets.map(target => <option
+            {formObjectTargets.map(target => <option
               key={targetKeyOf(target.collection, target.objectId)}
               value={targetKeyOf(target.collection, target.objectId)}>
               {`${target.label} · ${FormatMessage.string({id: COLLECTION_LAYER_KEYS[target.collection]})}`}
@@ -512,6 +570,10 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
         data-testid='metrics-binding-form-timehint'>
         <FormatMessage id='metrics.binding.form.timeFieldHint' data={{timeRole}}/>
       </p> : null}
+      {form.targetKind === 'concept' ? <p className='chiner-metrics-field-hint'
+        data-testid='metrics-binding-form-concept-hint'>
+        <FormatMessage id='metrics.binding.form.conceptHint'/>
+      </p> : null}
       {role ? <p className='chiner-metrics-binding-dir-preview' role='status'
         data-testid='metrics-binding-dir-preview'>
         <FormatMessage id={DIRECTION_KEYS[role]}/>
@@ -526,7 +588,8 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
           type='button'
           className='chiner-metrics-btn chiner-metrics-btn-primary'
           data-testid='metrics-binding-submit'
-          disabled={!form.revisionId || !form.objectId || !role
+          disabled={!(form.targetKind === 'concept' ? form.conceptId : form.revisionId)
+            || !form.objectId || !role
             || (role === 'MATERIALIZES_INTO' && !form.fieldId)}
           onClick={submitForm}>
           <FormatMessage id='metrics.binding.submit'/>
@@ -541,6 +604,24 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
       </div>
     </div>;
   };
+
+  // “查看已解除关联”：released 只读展示（无写操作），保留端点快照与解除原因
+  const renderReleasedToggle = (items, shown, setShown, testId) => (items.length > 0 ? <div
+    className='chiner-metrics-binding-released'
+    data-testid={testId}>
+    <button
+      type='button'
+      className='chiner-metrics-btn chiner-metrics-btn-mini'
+      data-testid={`${testId}-toggle`}
+      aria-expanded={shown}
+      onClick={() => setShown(pre => !pre)}>
+      <FormatMessage id={shown ? 'metrics.binding.hideReleased' : 'metrics.binding.showReleased'}
+        data={{count: items.length}}/>
+    </button>
+    {shown && <div className='chiner-metrics-binding-rows' data-testid={`${testId}-rows`}>
+      {items.map(item => renderEndpointRow(item, 'released'))}
+    </div>}
+  </div> : null);
 
   const diagCount = diagnostics.length;
 
@@ -739,6 +820,8 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
             <FormatMessage id='metrics.binding.groupCompact'
               data={{names: emptyGroupNames.join('、')}}/>
           </p>}
+          {renderReleasedToggle(releasedOfRevision, showReleased, setShowReleased,
+            'metrics-binding-released')}
           <div
             className={`chiner-metrics-binding-group chiner-metrics-declared-group${declared.length ? '' : ' chiner-metrics-binding-group-collapsed'}`}
             data-testid='metrics-models-declared'>
@@ -822,6 +905,26 @@ const BindingsPage = ({source, commandRunner, onOpenDefinition, onOpenLineage, o
         </div>}
       </div>
     </div>
+
+    {conceptBindings.length > 0 && <div
+      className='chiner-metrics-binding-group chiner-metrics-concept-bindings'
+      data-testid='metrics-concept-bindings'>
+      <div className='chiner-metrics-binding-group-head'>
+        <span className='chiner-metrics-binding-group-title'>
+          <FormatMessage id='metrics.binding.conceptLevel.title'/>
+        </span>
+        <span className='chiner-metrics-binding-group-count'>{conceptActive.length}</span>
+      </div>
+      <p className='chiner-metrics-binding-group-empty'>
+        <FormatMessage id={conceptActive.length ? 'metrics.binding.conceptLevel.sub'
+          : 'metrics.binding.conceptLevel.empty'} data={{count: conceptActive.length}}/>
+      </p>
+      {conceptActive.length > 0 && <div className='chiner-metrics-binding-rows'>
+        {conceptActive.map(item => renderEndpointRow(item, 'concept'))}
+      </div>}
+      {renderReleasedToggle(conceptReleased, showConceptReleased, setShowConceptReleased,
+        'metrics-concept-released')}
+    </div>}
   </section>;
 };
 

@@ -19,6 +19,7 @@ import {createMetricsLibraryRunner} from '../src/app/metrics/modelLinks';
 import {
   rolesForCollection, targetRevisionOptions, modelTargetOptions, buildBindingPayload,
   availableRoles, bindingActionsOf, releaseImpactOf, emptyBindingForm,
+  conceptOptions, listConceptBindings, listReleasedRevisionBindings, CONCEPT_TARGET_COLLECTIONS,
 } from '../src/app/metrics/bindingForm';
 
 const require = createRequire(import.meta.url);
@@ -65,6 +66,7 @@ const step = (result) => {
 const ATOMIC_REV = 'mrev-g3-amount';
 const DERIVED_REV = 'mrev-g3-amount-7d';
 const ORDERS_REV = 'mrev-g3-orders';
+const CONCEPT_PAY = 'mconcept-g3-pay';
 // 指标库：关联数据项目快照，发布原子（含 timeRole）与依赖它的派生
 const publishedLibrary = () => {
   const project = step(metricApi.linkModel(metricApi.createMetricsProject({name: '指标库', metadataId: 'ml-g3'}),
@@ -79,6 +81,7 @@ const publishedLibrary = () => {
   const derived = fixtures.paidAmount7dDerived('metric-g3-amount-7d', ATOMIC_REV);
   view = step(metricApi.createMetricDraft(view, {...derived, revisionId: DERIVED_REV})).source;
   view = step(metricApi.publishMetricRevision(view, DERIVED_REV, {})).source;
+  view = step(metricApi.createMetricConcept(view, {id: CONCEPT_PAY, domain: '交易', name: '支付'})).source;
   return metricApi.mergeMetricsView(project, view);
 };
 // 指标库工作台 runner（与 main 挂载一致：最新项目视图执行、mergeMetricsView 写回）
@@ -317,12 +320,119 @@ ok('releaseImpactOf：解除计算来源列出该版本的下游依赖（派生�
   assert.deepEqual(releaseImpactOf(source, null), []);
 });
 
+// ---- 6) 业务概念级语义映射（裁定 R-G3-2） ----
+ok('conceptOptions / availableRoles(concept)：概念目标只有语义映射，限逻辑/概念层', () => {
+  const view = metricApi.buildMetricsModelView(publishedLibrary());
+  assert.deepEqual(conceptOptions(view), [{conceptId: CONCEPT_PAY, label: '交易 / 支付'}]);
+  assert.deepEqual(CONCEPT_TARGET_COLLECTIONS, ['logicEntities', 'conceptEntities']);
+  assert.deepEqual(availableRoles(view, '', 'entities', 'concept'), []);
+  assert.deepEqual(availableRoles(view, '', 'logicEntities', 'concept'), ['SEMANTIC_MATCH']);
+  assert.deepEqual(availableRoles(view, '', 'conceptEntities', 'concept'), ['SEMANTIC_MATCH']);
+  assert.equal(emptyBindingForm().targetKind, 'revision');
+});
+ok('buildBindingPayload(concept)：缺概念 / 缺对象 / 未知概念 / 物理层或非语义角色 → 结构化错误', () => {
+  const view = metricApi.buildMetricsModelView(publishedLibrary());
+  const concept = patch => buildBindingPayload(formOf({targetKind: 'concept', ...patch}), {source: view});
+  const empty = concept({});
+  assert.deepEqual(codesOf(empty), ['MISSING_FIELD@conceptId', 'MISSING_FIELD@objectId']);
+  empty.errors.forEach(error => assert.ok(lookup(zh, error.messageKey) && lookup(en, error.messageKey),
+    error.messageKey));
+  assert.deepEqual(codesOf(concept({conceptId: 'ghost', collection: 'logicEntities', objectId: LOGIC,
+    role: 'SEMANTIC_MATCH'})), ['UNKNOWN_REFERENCE@conceptId']);
+  assert.deepEqual(codesOf(concept({conceptId: CONCEPT_PAY, collection: 'entities', objectId: ENTITY,
+    role: 'SEMANTIC_MATCH'})), ['INVALID_VALUE@role']);
+  assert.deepEqual(codesOf(concept({conceptId: CONCEPT_PAY, collection: 'logicEntities', objectId: LOGIC,
+    role: 'CONSUMED_BY'})), ['INVALID_VALUE@role']);
+  assert.deepEqual(codesOf(concept({conceptId: CONCEPT_PAY, collection: 'logicEntities', objectId: LOGIC})),
+    ['MISSING_FIELD@role']);
+});
+ok('概念级语义映射：经 runner 真实创建 → 出现在概念级列表 → confirm → release（可查已解除）', () => {
+  const host = libraryHost(publishedLibrary());
+  const built = buildBindingPayload(formOf({targetKind: 'concept', conceptId: CONCEPT_PAY,
+    revisionId: ATOMIC_REV, collection: 'logicEntities', objectId: LOGIC, fieldId: 'logic-amount',
+    role: 'SEMANTIC_MATCH', description: '订单金额语义', timeFieldId: PAID_AT}), {source: host.runner.getSource()});
+  assert.equal(built.ok, true, JSON.stringify(built.errors));
+  assert.deepEqual(built.payload, {
+    role: 'SEMANTIC_MATCH', revisionId: null, conceptId: CONCEPT_PAY, definitionId: null,
+    modelRef: {collection: 'logicEntities', objectId: LOGIC, fieldId: 'logic-amount'},
+    mapping: {description: '订单金额语义'}, evidence: {kind: 'manual'}, state: 'suggested',
+  });
+  step(runMetricCommand(host.commandRunner,
+    latest => metricApi.createMetricBinding(latest, {...built.payload, id: 'bind-concept'})));
+  let list = listConceptBindings(host.runner.getSource());
+  assert.deepEqual(list.map(item => item.binding.id), ['bind-concept']);
+  assert.equal(list[0].metric.concept.id, CONCEPT_PAY);
+  assert.equal(list[0].binding.metricRevisionId, null);
+  assert.deepEqual(bindingActionsOf(list[0]), ['confirm', 'release']);
+  // 与版本绑定互不混入：不出现在任何版本的关联里
+  assert.equal(metricApi.listMetricBindings(host.runner.getSource(), {revisionId: ATOMIC_REV}).length, 0);
+  // 页头计数（非已解除）= 版本目录 + 概念级列表
+  assert.equal(metricApi.countActiveMetricBindings(host.runner.getSource()), 1);
+
+  step(runMetricCommand(host.commandRunner, latest => metricApi.confirmMetricBinding(latest, 'bind-concept', {})));
+  list = listConceptBindings(host.runner.getSource());
+  assert.equal(list[0].binding.state, 'confirmed');
+  assert.deepEqual(bindingActionsOf(list[0]), ['release']);
+  assert.deepEqual(releaseImpactOf(host.runner.getSource(), list[0].binding), []);
+
+  step(runMetricCommand(host.commandRunner,
+    latest => metricApi.releaseMetricBinding(latest, 'bind-concept', {reason: 'manual-release'})));
+  assert.deepEqual(listConceptBindings(host.runner.getSource()), []);
+  const released = listConceptBindings(host.runner.getSource(), {includeReleased: true});
+  assert.deepEqual(released.map(item => item.binding.state), ['released']);
+  assert.deepEqual(bindingActionsOf(released[0]), []);
+  ['entities', 'logicEntities', 'conceptEntities'].forEach((key) => {
+    assert.equal(Object.prototype.hasOwnProperty.call(host.box.project, key), false, key);
+  });
+});
+ok('概念级语义映射：快照删对象 → 失效不可恢复 → 对象回来后 restore；只读 runner 拦截', () => {
+  const host = libraryHost(publishedLibrary());
+  const built = buildBindingPayload(formOf({targetKind: 'concept', conceptId: CONCEPT_PAY,
+    collection: 'conceptEntities', objectId: CONCEPT, role: 'SEMANTIC_MATCH', state: 'confirmed'}),
+  {source: host.runner.getSource()});
+  assert.equal(built.ok, true, JSON.stringify(built.errors));
+  assert.deepEqual(built.payload.modelRef, {collection: 'conceptEntities', objectId: CONCEPT});
+  const readOnly = runMetricCommand({...host.commandRunner, readOnly: true},
+    latest => metricApi.createMetricBinding(latest, {...built.payload, id: 'bind-concept-2'}));
+  assert.equal(readOnly.ok, false);
+  assert.equal(readOnly.errors[0].code, 'READ_ONLY');
+  step(runMetricCommand(host.commandRunner,
+    latest => metricApi.createMetricBinding(latest, {...built.payload, id: 'bind-concept-2'})));
+  const without = {...dataProject(), conceptEntities: []};
+  host.box.project = step(metricApi.syncModel(host.box.project, 'dp-trade', exportDoc(without), {now: 'T2'})).project;
+  let item = listConceptBindings(host.runner.getSource())[0];
+  assert.equal(item.binding.state, 'unresolved');
+  assert.deepEqual(bindingActionsOf(item), ['release']);
+  host.box.project = step(metricApi.syncModel(host.box.project, 'dp-trade', exportDoc(dataProject()),
+    {now: 'T3'})).project;
+  item = listConceptBindings(host.runner.getSource())[0];
+  assert.deepEqual(bindingActionsOf(item), ['restore', 'release']);
+  step(runMetricCommand(host.commandRunner, latest => metricApi.restoreMetricBinding(latest, 'bind-concept-2', {})));
+  assert.equal(listConceptBindings(host.runner.getSource())[0].binding.state, 'suggested');
+});
+ok('listReleasedRevisionBindings：版本的已解除直接绑定可查（解除文案“released 状态可查”成立）', () => {
+  const host = libraryHost(publishedLibrary());
+  const built = buildBindingPayload(formOf({revisionId: ATOMIC_REV, collection: 'entities', objectId: ENTITY,
+    role: 'CONSUMED_BY'}), {source: host.runner.getSource()});
+  step(runMetricCommand(host.commandRunner,
+    latest => metricApi.createMetricBinding(latest, {...built.payload, id: 'bind-rel'})));
+  assert.deepEqual(listReleasedRevisionBindings(host.runner.getSource(), ATOMIC_REV), []);
+  step(runMetricCommand(host.commandRunner,
+    latest => metricApi.releaseMetricBinding(latest, 'bind-rel', {reason: 'manual-release'})));
+  const released = listReleasedRevisionBindings(host.runner.getSource(), ATOMIC_REV);
+  assert.deepEqual(released.map(item => item.binding.id), ['bind-rel']);
+  assert.deepEqual(listReleasedRevisionBindings(host.runner.getSource(), ''), []);
+});
+
 // ---- 文案 ----
 ok('新建/管理关联文案 zh/en 成对', () => {
   ['metrics.binding.add', 'metrics.binding.formTitle', 'metrics.binding.form.revision',
     'metrics.binding.form.object', 'metrics.binding.form.timeFieldRequired', 'metrics.binding.confirm',
     'metrics.binding.restore', 'metrics.binding.release', 'metrics.binding.releaseConfirm.title',
     'metrics.binding.releaseConfirm.impact', 'metrics.binding.done.created', 'metrics.binding.dir.computesFrom',
+    'metrics.binding.form.targetKind', 'metrics.binding.form.targetRevision', 'metrics.binding.form.targetConcept',
+    'metrics.binding.form.concept', 'metrics.binding.form.selectConcept', 'metrics.binding.showReleased',
+    'metrics.binding.hideReleased', 'metrics.binding.conceptLevel.title', 'metrics.binding.conceptLevel.sub',
   ].forEach((key) => {
     assert.ok(lookup(zh, key), `zh ${key}`);
     assert.ok(lookup(en, key), `en ${key}`);
