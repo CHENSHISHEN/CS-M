@@ -3,11 +3,12 @@
 // 数据侧规则（Task G.1）：
 //  1) src/app/container/**、src/app/workbench/** 的 import 不引用 src/app/metrics/**；
 //     src/** 中除指标 UI 自身与宿主 src/app/main/index.js 外，任何文件都不引用 src/app/metrics/**；
-//  2) 宿主 src/app/main/index.js 只为指标库项目引用 MetricsWorkbench（及其需要的 modelLinks/ModelLinksPage），
+//  2) 宿主 src/app/main/index.js 只为指标库项目引用 MetricsWorkbench（及指标库需要的 modelLinks 运行器），
 //     不再给数据项目挂指标平台、指标定位事件与“打开模型”跳转；
 //  3) 模型编辑器不再有“指标关联”页签，字段删除恢复为直接删除（无指标影响确认接缝）；
 //  4) getWorkbenchPrimaryNavs('data') 不含 metrics；指标库导航不变；
-//  5) 旧数据项目（含 profile.metricPlatform）经数据侧写操作（建表、删字段）后 metricPlatform 深相等（Review Focus 5）。
+//  5) 旧数据项目（含合法的 profile.metricPlatform 存储）经打开（transformationData）与数据侧写操作
+//     （建表、删字段 + 保存）后 metricPlatform 深相等（Review Focus 5）；夹具先自检“确实能被指标失效写入改变”。
 // 运行: node tests/test-module-boundaries.cjs（仓库根目录）。数据均为合成夹具。
 const fs = require('fs');
 const path = require('path');
@@ -17,7 +18,7 @@ const assert = require('assert/strict');
 const ROOT = path.resolve(__dirname, '..');
 const babel = require(path.join(ROOT, 'node_modules/@babel/core'));
 const lodash = require(path.join(ROOT, 'node_modules/lodash'));
-const {loadEsModule} = require('./metrics/loader.cjs');
+const {loadEsModule, loadMetricApi} = require('./metrics/loader.cjs');
 
 const rel = file => path.relative(ROOT, file).split(path.sep).join('/');
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -103,9 +104,8 @@ test('src/** 中除指标 UI 自身与宿主外不引用 src/app/metrics/**（�
 });
 
 // ---- 2) 宿主只为指标库挂指标工作台 ----
-const HOST_ALLOWED = ['src/app/metrics/MetricsWorkbench.js', 'src/app/metrics/modelLinks.js',
-  'src/app/metrics/ModelLinksPage.js'];
-test('宿主 src/app/main/index.js 只引用 MetricsWorkbench / modelLinks / ModelLinksPage', () => {
+const HOST_ALLOWED = ['src/app/metrics/MetricsWorkbench.js', 'src/app/metrics/modelLinks.js'];
+test('宿主 src/app/main/index.js 只引用 MetricsWorkbench / modelLinks（指标库运行器）', () => {
   const extra = importsOf(path.join(ROOT, 'src/app/main/index.js'))
     .filter(isMetricsUi).filter(t => HOST_ALLOWED.indexOf(t) < 0);
   assert.deepEqual(extra, []);
@@ -120,8 +120,9 @@ test('宿主不再给数据项目挂指标平台、指标定位事件与模型�
   assert.ok(at > 0, '指标库仍挂 MetricsWorkbench');
   assert.equal(host.indexOf('<MetricsWorkbench', at + 1), -1, 'MetricsWorkbench 只挂一处');
   // 挂载点由 isMetricsProject 门控（数据项目不挂）
-  const guard = host.lastIndexOf('{isMetricsProject ? (', at);
-  assert.ok(guard > 0 && at - guard < 400, 'MetricsWorkbench 挂载须由 {isMetricsProject ? ( 门控');
+  // 门控与挂载之间只允许空白、JSX 注释与一层不含 '>' 的 <div ...> 容器
+  const gated = /\{isMetricsProject \? \(\s*(?:\{\/\*[\s\S]*?\*\/\}\s*)*<div\b[^>]*>\s*(?:\{\/\*[\s\S]*?\*\/\}\s*)*<MetricsWorkbench\b/;
+  assert.ok(gated.test(host), 'MetricsWorkbench 挂载须由 {isMetricsProject ? ( 直接门控');
   const mount = host.slice(at, host.indexOf('/>', at));
   assert.ok(mount.indexOf('onOpenModel={openModelFromLibrary}') >= 0, '只保留指标库“打开模型”提示（P5）');
 });
@@ -193,40 +194,93 @@ const util = load('src/lib/utils.js', {
   './Math': {}, './model_catalog': catalog, './concept_logical_links': conceptLinks,
   './quality/projectMetadata': projectMetadata, './metrics/persistence': metricPersistence,
 });
+// 打开路径的版本迁移用真实 compareVersion（非 json 平台不读 package.json）
+// 旧版迁移会从内置空模板/示例模板补默认配置：加载仓库自带模板（非用户数据）
+const templateJson = name => JSON.parse(read(`src/lib/template/${name}`));
+const update = load('src/lib/update.js', {'./middle': {platform: 'web'}});
 const data = load('src/lib/datasource_util.js', {
   'lodash/object': lodash, moment: {}, components: {FormatMessage: {string: ({id}) => id}},
-  './cache': {getAllTabData: () => tabs}, '../lib/template/empty.json': {},
+  './cache': {getAllTabData: () => tabs}, '../lib/template/empty.json': templateJson('empty.json'),
   '../../profile': {separator: '::'}, './string': {firstUp: s => s[0].toUpperCase() + s.slice(1)},
-  './update': {}, './template/教学管理系统.pdma.json': {}, './subscribe': {}, './utils': util,
+  './update': update, './template/教学管理系统.pdma.json': templateJson('教学管理系统.pdma.json'),
+  './subscribe': {}, './utils': util,
   './event_tool': {}, './concept_logical_links': conceptLinks,
   './quality/projectMetadata': projectMetadata, './metrics/persistence': metricPersistence,
   './drawing_persistence': {drawingPersistence: {isSaved: () => true}},
 });
 
 const clone = value => JSON.parse(JSON.stringify(value));
-// 旧数据项目夹具：module=data，profile.metricPlatform 中有绑定到物理字段 pf-amount 的指标关联
-const legacyMetricPlatform = () => ({
-  version: 1,
-  definitions: [{id: 'metric-paid-amount', code: 'paid_amount', name: '支付金额', kind: 'atomic'}],
-  revisions: [{id: 'mrev-paid-amount-1', definitionId: 'metric-paid-amount', version: 1,
-    status: 'published', hash: 'sha256:legacy'}],
-  bindings: [{id: 'binding-1', revisionId: 'mrev-paid-amount-1', role: 'COMPUTES_FROM',
-    state: 'confirmed', endpoint: {collection: 'entities', objectId: 'p-order', fieldId: 'pf-amount'}}],
-  importDiagnostics: [{code: 'RENAMED', from: 'old-id', to: 'p-order'}],
-});
-const legacyDataProject = () => ({
-  version: '4.9.4', module: 'data',
-  profile: {dataTypeSupports: [], codeTemplates: [], uiHint: [], default: {},
-    modelCatalog: {version: 1, layers: [{id: 'layer', defKey: 'DWD', defName: '明细层'}], categories: [
-      {id: 'cat', layerId: 'layer', kind: 'domain', defKey: 'TRADE', members: {entity: ['p-order']}},
-    ]},
-    metricPlatform: legacyMetricPlatform()},
-  entities: [{id: 'p-order', type: 'P', defKey: 'TRADE_ORDER', defName: '订单', headers: [],
-    fields: [{id: 'pf-id', defKey: 'ID'}, {id: 'pf-amount', defKey: 'PAY_AMOUNT'}]}],
-  logicEntities: [], conceptEntities: [], views: [], dicts: [], domains: [],
-  dataTypeMapping: {mappings: []}, viewGroups: [], diagrams: [],
-});
+// 旧数据项目夹具：用真实指标 API 在小订单模型上建合法存储（schemaVersion/namespace/concepts/
+// definitions/revisions/bindings 均由 lib 生成）：发布原子指标并以 modelRef 绑定物理字段 field-paid-amount
+const metricApi = loadMetricApi();
+const coreFixtures = require('./metrics/core-fixtures.cjs');
+const BOUND = {collection: 'entities', objectId: 'entity-trade-order', fieldId: 'field-paid-amount'};
+const must = (result, step) => {
+  assert.ok(result && result.ok, `${step}: ${JSON.stringify(result && result.errors)}`);
+  return result.source;
+};
+const buildMetricSource = () => {
+  let s = coreFixtures.baseProject();
+  s = must(metricApi.createMetricConcept(s, {id: 'concept-pay', domain: '交易', name: '支付',
+    owner: 'user-owner'}), 'createMetricConcept');
+  s = must(metricApi.createMetricDraft(s, {...coreFixtures.paidAmountAtomic('metric-paid-amount'),
+    revisionId: 'mrev-paid-1', conceptId: 'concept-pay'}), 'createMetricDraft');
+  s = must(metricApi.publishMetricRevision(s, 'mrev-paid-1', {publishedAt: '2026-10-28T00:00:00Z'}),
+    'publishMetricRevision');
+  s = must(metricApi.createMetricBinding(s, {id: 'bind-paid-1', role: 'COMPUTES_FROM',
+    revisionId: 'mrev-paid-1', state: 'confirmed', modelRef: BOUND, mapping: {aggregate: 'SUM'},
+    createdAt: '2026-10-28T01:00:00Z', createdBy: 'user-designer',
+    evidence: {kind: 'manual', confirmedBy: 'user-owner', note: '字段级确认'}}), 'createMetricBinding');
+  return s;
+};
+const METRIC_SOURCE = buildMetricSource();
+const legacyDataProject = () => {
+  const base = clone(METRIC_SOURCE);
+  return {
+    ...base,
+    version: '4.9.4', module: 'data',
+    profile: {...base.profile, dataTypeSupports: [], codeTemplates: [], uiHint: [],
+      modelCatalog: {version: 1, layers: [{id: 'layer', defKey: 'DWD', defName: '明细层'}], categories: [
+        {id: 'cat', layerId: 'layer', kind: 'domain', defKey: 'TRADE', members: {entity: [BOUND.objectId]}},
+      ]}},
+    entities: base.entities.map(e => ({...e, headers: []})),
+    views: [], domains: [], dataTypeMapping: {mappings: []},
+  };
+};
 const resetTabs = () => Object.keys(tabs).forEach((key) => { delete tabs[key]; });
+
+test('夹具自检：metricPlatform 是合法存储，删字段后直接 applyDeleteImpact 会把绑定标为 unresolved', () => {
+  const source = legacyDataProject();
+  const mp = source.profile.metricPlatform;
+  assert.equal(mp.schemaVersion, 1);
+  assert.ok(mp.namespace && Array.isArray(mp.concepts) && mp.definitions.length === 1
+    && mp.revisions.length === 1 && mp.bindings.length === 1);
+  assert.deepEqual(mp.bindings[0].modelRef.fieldId, BOUND.fieldId);
+  assert.equal(mp.bindings[0].metricRevisionId, 'mrev-paid-1');
+  const before = clone(mp);
+  const afterDelete = {...source, entities: source.entities.map(e => (e.id === BOUND.objectId
+    ? {...e, fields: e.fields.filter(f => f.id !== BOUND.fieldId)} : e))};
+  const impacted = metricApi.applyDeleteImpact(afterDelete,
+    {collection: BOUND.collection, objectId: BOUND.objectId, fieldIds: [BOUND.fieldId]});
+  assert.notDeepEqual(impacted.profile.metricPlatform, before, '指标失效写入必须能改变夹具（否则深相等无意义）');
+  assert.equal(impacted.profile.metricPlatform.bindings[0].state, 'unresolved');
+});
+
+test('旧数据项目打开（真实 transformationData）后 profile.metricPlatform 深相等', () => {
+  // 4.9.4：当前格式（无迁移）；3.5.0：走完 3.5.2~4.9.2 全部旧版迁移。<3.5.0 的 PDMan 时代文件会经
+  // reduceProject 重建全部对象 ID，metricPlatform 随之按 M4A remap 保持一致（既有 lib 行为，不在本条范围）
+  ['4.9.4', '3.5.0'].forEach((version) => {
+    const source = {...legacyDataProject(), version};
+    const before = clone(source.profile.metricPlatform);
+    const opened = data.transformationData(source);
+    assert.deepEqual(opened.profile.metricPlatform, before, `version ${version}`);
+    if (version === '3.5.0') {
+      // 自检：旧版迁移确实执行并改写了项目其他部分（只有 metricPlatform 原样）
+      const withoutMetrics = p => ({...p, profile: {...p.profile, metricPlatform: null}});
+      assert.notDeepEqual(withoutMetrics(clone(opened)), withoutMetrics(clone(source)), '迁移已执行');
+    }
+  });
+});
 
 test('旧数据项目建表（目录新建物理表 + 保存）后 profile.metricPlatform 深相等', () => {
   resetTabs();
@@ -243,16 +297,17 @@ test('旧数据项目建表（目录新建物理表 + 保存）后 profile.metri
   resetTabs();
 });
 
-test('旧数据项目删除被指标绑定的字段（编辑器草稿 + 保存）后 profile.metricPlatform 深相等', () => {
+test('旧数据项目打开后删除被指标绑定的字段（编辑器草稿 + 保存）后 profile.metricPlatform 深相等', () => {
   resetTabs();
-  const source = legacyDataProject();
+  const source = data.transformationData(legacyDataProject());
   const before = clone(source.profile.metricPlatform);
-  const entity = source.entities[0];
-  tabs['p-order'] = {type: 'entity', isInit: false,
-    data: {...clone(entity), fields: entity.fields.filter(f => f.id !== 'pf-amount')}};
+  const entity = source.entities.find(e => e.id === BOUND.objectId);
+  tabs[BOUND.objectId] = {type: 'entity', isInit: false,
+    data: {...clone(entity), fields: entity.fields.filter(f => f.id !== BOUND.fieldId)}};
   const saved = data.updateAllData(source);
   assert.equal(saved.result.status, true);
-  assert.deepEqual(saved.dataSource.entities[0].fields.map(f => f.id), ['pf-id']);
+  assert.equal(saved.dataSource.entities.find(e => e.id === BOUND.objectId).fields
+    .some(f => f.id === BOUND.fieldId), false, '字段已删除');
   assert.deepEqual(saved.dataSource.profile.metricPlatform, before);
   resetTabs();
 });
