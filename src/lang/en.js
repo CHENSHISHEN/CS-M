@@ -2248,6 +2248,9 @@ projectTemplate: {
             bindingStateInvalid: 'The binding state ({state}) does not allow this operation',
         },
     },
+    metadata: {
+        sidecarWriteFailed: 'Project saved, but the metadata sidecar file (.metadata.json) was not written ({error}); the metrics library may not see the latest model. Common causes: the project folder is not writable, or an older model contains duplicate field IDs.',
+    },
     metrics: {
         projectDirty: 'Project has unsaved changes: metric drafts/publishes are in project state; use the top save button to persist.',
         entry: {

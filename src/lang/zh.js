@@ -2248,6 +2248,9 @@ codeKeepHint: '已确认代码保持不变：',
             bindingStateInvalid: '关联当前状态（{state}）不允许该操作',
         },
     },
+    metadata: {
+        sidecarWriteFailed: '项目已保存，但元数据旁路文件（.metadata.json）未能写出（{error}），指标库可能读不到最新模型。常见原因：工程目录不可写，或旧模型中存在重复的字段 ID。',
+    },
     metrics: {
         projectDirty: '项目有未保存更改：指标草案/发布已写入项目状态，请使用顶部保存落盘。',
         entry: {

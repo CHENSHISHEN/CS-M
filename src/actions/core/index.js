@@ -1,5 +1,6 @@
 import moment from 'moment';
 import _ from 'lodash/object';
+import fs from 'fs';
 //import crypto from 'crypto';
 
 import {
@@ -21,6 +22,9 @@ import {setMemoryCache} from '../../lib/cache';
 import * as template from '../../lib/template';
 import {compareVersion} from '../../lib/update';
 import {EDIT, READING} from '../../lib/variable';
+import '../../lib/Math';
+import {ensureProjectMetadataId, writeModelSidecar} from '../../lib/metadata';
+import { Message, FormatMessage } from '../../components';
 
 /*
 * 核心的action 负责整个项目的保存和删除
@@ -141,14 +145,34 @@ export const autoSaveProject = (data) => {
   };
 };
 
+// 元数据旁路文件：保存成功后写出；失败只告警，不影响保存结果。
+// 提示“一次性”= 本次会话内每个工程路径只弹一次（console.warn 每次失败都记）。
+const sidecarNoticeShown = new Set();
+const sidecarOptions = () => ({fs: fs.promises, now: () => new Date().toISOString()});
+const reportSidecarResult = (projectPath, result) => {
+  try {
+    if (!result || result.ok) return;
+    console.warn(`[metadata] 旁路文件写出失败 ${projectPath}: ${result.error}`);
+    if (sidecarNoticeShown.has(projectPath)) return;
+    sidecarNoticeShown.add(projectPath);
+    Message.warring({
+      title: FormatMessage.string({id: 'metadata.sidecarWriteFailed', data: {error: result.error}}),
+      time: 5000,
+    });
+  } catch (e) {
+    // 提示失败不得影响保存
+  }
+};
+
 export const saveProject = (data, title, saveAs, callback) => {
   const time = moment().format('YYYY-M-D HH:mm:ss');
-  const tempData = {
+  // 所有模块的项目文件都补稳定的 metadataId（补上的 ID 进入本次保存的数据）
+  const {dataSource: tempData} = ensureProjectMetadataId({
     ...data,
     createdTime: saveAs ? time : data.createdTime || time,
     updatedTime: time,
     version,
-  };
+  }, () => Math.uuid());
   return (dispatch, getState) => {
     const {info, mode} = getState()?.core || {};
     if (mode === READING) {
@@ -182,6 +206,8 @@ export const saveProject = (data, title, saveAs, callback) => {
             dispatch(saveProjectSuccess(tempData));
           }
           dispatch(updateProjectInfo(path));
+          // 旁路文件跟随另存为后的新路径
+          reportSidecarResult(path, await writeModelSidecar(path, tempData, sidecarOptions()));
         } else {
           await saveProjectVersion(info, tempData, tempData.entities?.length > 1000);
           await withCallback(cb => getBackupAllFile({info, data: tempData}, cb));
@@ -189,6 +215,7 @@ export const saveProject = (data, title, saveAs, callback) => {
           if (getState()?.core?.data === dataAtSaveStart) {
             dispatch(saveProjectSuccess(tempData));
           }
+          reportSidecarResult(info, await writeModelSidecar(info, tempData, sidecarOptions()));
         }
       } catch (err) {
         error = err;
