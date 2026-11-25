@@ -1,8 +1,7 @@
 import React, {useMemo, useState} from 'react';
 import {FormatMessage} from 'components';
 import {metricApi} from './commands';
-import {renderBindingStateTag, renderRoleTag} from './ModelMetricPanel';
-import {renderKindBadge} from './parts';
+import {renderKindBadge, renderBindingStateTag, renderRoleTag} from './parts';
 
 // 指标平台 M4B：模型关联页（替换 M2 的 PendingPage）。
 // - 目录按业务概念 → 具体定义版本展开；选中版本展示真实关联分组

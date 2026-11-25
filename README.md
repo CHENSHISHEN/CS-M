@@ -123,7 +123,7 @@ npm start                    # 启动开发模式（webpack dev server + Electro
 
 ## 测试
 
-`npm test`（即 `node tests/run-all.cjs`）逐个运行 46 个测试文件（含单元/契约测试，均为 Node 脚本，不含 GUI 冒烟测试），每个文件在独立子进程中运行并汇总 PASS/FAIL/SKIP；未安装 Java 时 `tests/workbook-branding.cjs` 显式 SKIP。`tests/gui-smoke.cjs` 依赖 Playwright 与 Electron，不在 `npm test` 内。
+`npm test`（即 `node tests/run-all.cjs`）逐个运行 47 个测试文件（含单元/契约测试，均为 Node 脚本，不含 GUI 冒烟测试），每个文件在独立子进程中运行并汇总 PASS/FAIL/SKIP；未安装 Java 时 `tests/workbook-branding.cjs` 显式 SKIP。`tests/gui-smoke.cjs` 依赖 Playwright 与 Electron，不在 `npm test` 内。
 
 ## 从源码构建安装包
 

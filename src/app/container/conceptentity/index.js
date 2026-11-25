@@ -1,14 +1,12 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {FormatMessage} from 'components';
 import ConceptLogicalLinks from '../../workbench/ConceptLogicalLinks';
-// M4B：概念实体“指标关联”面板（SEMANTIC_MATCH 对象级语义映射，语义设计态）
-import ModelMetricPanel from '../../metrics/ModelMetricPanel';
 import {getDataByTabId, removeDataByTabId} from '../../../lib/cache';
 import {subscribeEvent, unSubscribeEvent} from '../../../lib/subscribe';
 
 export default React.memo(({entity, dataSource, tabKey, tabDataChange,
                             hasRender, hasDestory, readOnly,
-                            getDataSource, updateDataSource, jumpDetail, openMetric}) => {
+                            getDataSource, updateDataSource, jumpDetail}) => {
   const initial = (dataSource.conceptEntities || []).find(item => item.id === entity) || {};
   const [data, setData] = useState(() => getDataByTabId(tabKey)?.data || initial);
   const current = useRef(data);
@@ -64,15 +62,5 @@ export default React.memo(({entity, dataSource, tabKey, tabDataChange,
       updateDataSource={updateDataSource}
       jumpDetail={jumpDetail}
       readOnly={readOnly}/>
-    {/* M4B：概念实体“指标关联”（对象级语义映射 ↔ 业务概念/具体定义版本） */}
-    <ModelMetricPanel
-      collection='conceptEntities'
-      objectId={entity}
-      dataSource={dataSource}
-      getDataSource={getDataSource}
-      updateDataSource={updateDataSource}
-      readOnly={readOnly}
-      onOpenMetric={openMetric}
-    />
   </div>;
 });

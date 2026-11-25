@@ -21,7 +21,7 @@ const nonEmptyArray = value => Array.isArray(value) && value.some(item => item !
 
 // 必需映射键（R-A-F1）：只要求 timeFieldId ← spec.timeRole 非空（时间轴是语义标签，须映射到端点字段）。
 // qualifierFieldIds / dimensionFieldIds / factKeyFieldIds 的必需性判定有意延后到 Phase 4：
-// 目前唯一创建绑定的 UI（ModelMetricPanel）只写 aggregate + timeFieldId，binding 也没有编辑
+// 曾经唯一创建绑定的 UI（模型侧 ModelMetricPanel，决定 P2 已移除）只写 aggregate + timeFieldId，binding 也没有编辑
 // mapping 的接口，若按 spec 要求这些键，常见原子会因用户无法修复的原因永久"未就绪"。
 // 待映射编辑器上线后再按 spec.baseQualifiers / dimensions / factGrain.uniqueKeyFieldIds 推导。
 // 已写入的可选键仍要求其字段在端点上（见 judgedMappingKeys），aggregate / expression 不作要求。

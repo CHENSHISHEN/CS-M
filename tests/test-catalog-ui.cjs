@@ -84,8 +84,6 @@ const context = {
     if (name.endsWith('model_catalog')) return catalog;
     if (name.endsWith('concept_logical_links')) return conceptLinks;
     if (name.endsWith('model_catalog_menu')) return catalogMenu;
-    // 指标删除影响组件与目录行为无关,用最小桩(只读窄组件,不渲染)
-    if (name.endsWith('metrics/deleteImpact')) return {summarizeMetricDeleteImpact: () => null, MetricDeleteImpactBody: () => null};
     throw new Error(`Unexpected component dependency: ${name}`);
   },
   Math: Object.assign(Object.create(Math), {uuid: () => `generated-${++serial}`}),

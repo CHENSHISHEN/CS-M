@@ -1110,36 +1110,10 @@
   }
 }
 
-// ---------- M4B 模型↔指标双向入口（模型编辑器面板 + 指标平台模型关联页） ----------
+// ---------- M4B 指标平台模型关联页（模型编辑器侧面板已按决定 P2 移除） ----------
 .chiner-metrics-btn-mini {
   padding: 3px 9px;
   font-size: 12px;
-}
-
-.chiner-metrics-model-panel {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 4px 2px;
-  min-height: 0;
-}
-
-.chiner-metrics-model-panel-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  h3 {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0;
-    font-size: 16px;
-    color: @metrics-text;
-    .chiner-metrics-tag {
-      font-size: 11px;
-    }
-  }
 }
 
 .chiner-metrics-binding-banner {
@@ -1151,10 +1125,6 @@
   font-size: 12.5px;
   line-height: 1.7;
   padding: 8px 14px;
-}
-
-.chiner-metrics-binding-empty {
-  padding: 18px 0;
 }
 
 .chiner-metrics-binding-group {
@@ -1191,11 +1161,6 @@
   color: @metrics-link;
   font-size: 11.5px;
   font-weight: 600;
-}
-
-.chiner-metrics-binding-group-dir {
-  font-size: 11.5px;
-  color: @metrics-muted;
 }
 
 .chiner-metrics-binding-group-empty {
@@ -1301,31 +1266,6 @@
   flex-shrink: 0;
 }
 
-.chiner-metrics-binding-release:not(:disabled) {
-  border-color: #d8a7ae;
-  color: #b23b4c;
-}
-
-.chiner-metrics-binding-confirm {
-  p {
-    margin: 0 0 6px;
-    font-size: 12.5px;
-  }
-}
-
-.chiner-metrics-binding-impact-list {
-  margin: 0 0 6px;
-  padding-left: 18px;
-  li {
-    font-size: 12px;
-    color: @metrics-text;
-  }
-}
-
-.chiner-metrics-binding-confirm-note {
-  color: @metrics-muted;
-}
-
 .chiner-metrics-binding-state-suggested {
   background: @metrics-soft;
   color: @metrics-link;
@@ -1358,88 +1298,6 @@
 .chiner-metrics-binding-role-SEMANTIC_MATCH {
   background: #f0ebf8;
   color: #6f5b97;
-}
-
-.chiner-metrics-binding-released {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.chiner-metrics-binding-form {
-  border: 1px solid @metrics-border;
-  border-radius: 8px;
-  background: var(--wb-bg, #ffffff);
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  h4 {
-    margin: 0;
-    font-size: 14px;
-    color: @metrics-text;
-  }
-}
-
-.chiner-metrics-binding-form-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-  gap: 10px 16px;
-  label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    font-size: 12px;
-    color: @metrics-text;
-    span {
-      color: @metrics-muted;
-    }
-  }
-  input, select {
-    border: 1px solid @metrics-border;
-    border-radius: 6px;
-    padding: 5px 8px;
-    font-size: 12.5px;
-    background: var(--wb-bg, #ffffff);
-    color: @metrics-text;
-    &:focus-visible {
-      outline: 2px solid @metrics-primary;
-      outline-offset: 1px;
-    }
-  }
-  input[readonly] {
-    background: @metrics-soft;
-  }
-}
-
-.chiner-metrics-binding-dir-preview {
-  margin: 0;
-  font-size: 12px;
-  color: @metrics-link;
-  background: @metrics-soft;
-  border-radius: 6px;
-  padding: 6px 10px;
-}
-
-.chiner-metrics-binding-form-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.chiner-metrics-binding-fields-head {
-  h4 {
-    margin: 0 0 4px;
-    font-size: 14px;
-    color: @metrics-text;
-  }
-}
-
-.chiner-metrics-binding-field-ref {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin: 2px 6px 2px 0;
-  font-size: 12px;
 }
 
 .chiner-metrics-muted {
@@ -1604,16 +1462,6 @@
       font-size: 11.5px;
       color: @metrics-link;
     }
-  }
-}
-
-@media (max-width: 1360px) {
-  .chiner-metrics-binding-form-grid {
-    grid-template-columns: 1fr;
-  }
-  .chiner-metrics-model-panel-header {
-    flex-direction: column;
-    gap: 8px;
   }
 }
 
@@ -2068,30 +1916,6 @@
 .chiner-metrics-models-detail-actions {
   display: flex;
   gap: 8px;
-}
-
-// M5B-R1：删除前指标影响（Modal message 窄组件，蓝白工作台风格）
-.chiner-metrics-delete-impact {
-  margin-top: 6px;
-  font-size: 12px;
-  line-height: 1.8;
-  .chiner-metrics-delete-impact-title {
-    margin: 0 0 4px;
-    font-weight: 600;
-    color: #b4531f;
-  }
-  .chiner-metrics-delete-impact-seg {
-    margin: 0;
-    span {
-      color: @metrics-muted;
-      margin-right: 6px;
-    }
-  }
-  .chiner-metrics-delete-impact-note {
-    margin: 4px 0 0;
-    font-size: 11.5px;
-    color: @metrics-muted;
-  }
 }
 
 @media (max-width: 1360px) {

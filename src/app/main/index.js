@@ -312,15 +312,9 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   const [homeAddRequest, setHomeAddRequest] = useState(null);
   const [drawingSession, setDrawingSession] = useState(null);
   const [businessSession, setBusinessSession] = useState(null);
-  // M2：指标平台（menuType 11）。首访后保活挂载（hidden 切换），未提交表单在
-  // 模块往返中不静默丢失；写入经 MetricsWorkbench 内部领域命令（一次一次 update）
+  // 指标工作台（menuType 11）只挂在指标库独立项目（决定 P2：数据项目不再有指标入口）；
+  // 写入经 MetricsWorkbench 内部领域命令（一次一次 update），关闭项目前经 metricsRef 脏守卫确认
   const metricsRef = useRef(null);
-  const [metricsKeepAlive, setMetricsKeepAlive] = useState(() => restProps?.dataSource?.module === 'metrics');
-  // M4B：指标定位事件（模型编辑器“指标关联”→ 指标平台；只接指标目标）
-  const [metricsOpenRequest, setMetricsOpenRequest] = useState(null);
-  useEffect(() => {
-    if (menuType === '11') setMetricsKeepAlive(true);
-  }, [menuType]);
   // F.2 指标库独立项目：工作台命令总在最新项目（dataSourceRef.current）的模型视图上执行，
   // 写回只合并 metricPlatform（mergeMetricsView），不闭包旧项目，避免覆盖同步刚写入的失效标记；
   // 模型来源页的读文件/文件选择经 host 注入
@@ -1034,16 +1028,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     });
   };
   const injectDataSource = (dataSource, modal) => {
-    // M4B 窄通知：先取导入前诊断数（update 后 dataSourceRef 尚未推进）
-    const diagBefore = (dataSourceRef.current?.profile?.metricPlatform?.importDiagnostics || []).length;
     restProps?.update({...dataSource});
     Message.success({title: FormatMessage.string({id: 'optSuccess'})});
-    const diagAfter = (dataSource?.profile?.metricPlatform?.importDiagnostics || []).length;
-    if (diagAfter > diagBefore) {
-      // 引导到指标平台“模型关联”页查看重命名/冲突/未随导入明细（不重写导入模块）
-      Message.warring({title: FormatMessage.string({
-        id: 'metrics.binding.diag.importNotice', data: {count: diagAfter - diagBefore}})});
-    }
     modal && modal.close();
   };
   const importFromPDMan = (type) => {
@@ -2118,34 +2104,6 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     setPlatformReturn(menuType);setMenuType('1');
     _jumpDetail(key === 'diagramRefs' ? {...asset, cellId: request.cellId, originKey: asset.canvasData?.cells?.find(c => c.id === request.cellId)?.originKey} : asset, key);
   };
-  // M4B/M5A 指标定位事件（只接指标目标）：definition=打开指标定义（含从模型字段预填的
-  // 原子草案），bindings=打开模型关联详情，lineage=打开血缘与影响页焦点。经
-  // metricsKeepAlive 保活切换，切回模型域不丢已存状态；未提交表单由
-  // MetricsWorkbench 脏守卫先确认。
-  const openMetricTarget = request => {
-    if (!request || (request.module !== 'definition' && request.module !== 'bindings'
-      && request.module !== 'lineage')) return;
-    setMetricsKeepAlive(true);
-    if (menuType !== '11') setPlatformReturn(menuType);
-    setMetricsOpenRequest({...request, nonce: Date.now() + Math.random()});
-    setMenuType('11');
-  };
-  // M4B 从指标平台精确打开模型/字段：端点按稳定 ID 解析当前项目（不在场即忽略，
-  // 不猜同名对象）；fieldDefKey 经 tab param/twinkle 定位到具体字段行。
-  const openModelFromMetrics = ref => {
-    if (!ref || !ref.collection || !ref.objectId) return;
-    const object = ((getDataSource() || {})[ref.collection] || [])
-      .find(d => d.id === ref.objectId);
-    if (!object) return;
-    const typeMap = {entities: 'entity', logicEntities: 'logicEntity',
-      conceptEntities: 'conceptEntity'};
-    const type = typeMap[ref.collection];
-    if (!type) return;
-    setPlatformReturn('11');
-    setMenuType('1');
-    _onMenuClick(ref.objectId, type, null, 'fa-table',
-      ref.fieldDefKey ? {defKey: ref.fieldDefKey} : null);
-  };
   // P5：指标库里“打开模型”只提示该模型所在的数据项目名与元数据文件路径，不跳转
   const openModelFromLibrary = (ref) => {
     const hit = ref && ref.objectId ? modelOfObject(dataSourceRef.current, ref.objectId) : null;
@@ -2174,7 +2132,6 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
         updateDataSource={restProps?.update}
         getDataSource={getDataSource}
         jumpDetail={_jumpDetail}
-        openMetric={openMetricTarget}
         hasRender={instance => hasRender(t.tabKey, instance)}
         hasDestory={() => hasDestroy(t.tabKey)}
         tabDataChange={data => tabDataChange(data, t)}/>;
@@ -2224,7 +2181,6 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           tabDataChange={data => tabDataChange(data, t)}
           jumpDetail={_jumpDetail}
           readOnly={mode === READING}
-          openMetric={openMetricTarget}
           />);
     } else if (type === 'logicEntity') {
       return (
@@ -2248,7 +2204,6 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           setMenuType={setMenuType}
           openCheckRuleConfig={openCheckRuleConfig}
           readOnly={mode === READING}
-          openMetric={openMetricTarget}
           openForwardEngineering={openForwardEngineering}
         />);
     } else if (type === 'view') {
@@ -2458,7 +2413,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   const backProjectConfirm = async () => {
     // 显示可读文案(如工程文件被删时提示另存为/导出恢复副本),不显示原始错误码
     try {await drawingPersistence.flush();} catch (err) {Message.error({title: humanError(err)});return;}
-    // M2：关闭项目会卸载指标平台（未提交表单丢失），有脏表单先确认
+    // 关闭项目会卸载指标工作台（指标库项目；未提交表单丢失），有脏表单先确认
     const proceedClose = () => confirmBackProjects(dataSourceRef.current, restProps.close);
     if (metricsRef.current && metricsRef.current.isDirty && metricsRef.current.isDirty()) {
       metricsRef.current.checkLeave(proceedClose);
@@ -2863,25 +2818,20 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           />
         </div>
       ) : null}
-      {/* M2：指标平台整页（menuType 11）。首访后保活（hidden 切换不卸载），
-          未提交表单在模块往返中保留；模型资源树/属性栏由 no-sidebar/no-inspector
-          类收起，原布局偏好不读不写，回模型域自动恢复 */}
-      {metricsKeepAlive ? (
+      {/* 指标工作台整页（menuType 11）只挂在指标库独立项目（F.2；决定 P2 数据项目不挂） */}
+      {isMetricsProject ? (
         <div
           className={`${currentPrefix}-home-metrics-area`}
           hidden={menuType !== '11'}
         >
           <MetricsWorkbench
             ref={metricsRef}
-            source={isMetricsProject
-              ? metricsLibrary.runner.viewOf(restProps.dataSource) : restProps.dataSource}
-            getDataSource={isMetricsProject ? metricsLibrary.runner.getSource : getDataSource}
-            updateDataSource={isMetricsProject
-              ? metricsLibrary.runner.updateDataSource : restProps.update}
+            source={metricsLibrary.runner.viewOf(restProps.dataSource)}
+            getDataSource={metricsLibrary.runner.getSource}
+            updateDataSource={metricsLibrary.runner.updateDataSource}
             readOnly={mode === READING}
             projectDirty={validateNeedSave(restProps.dataSource)}
-            openRequest={metricsOpenRequest}
-            onOpenModel={isMetricsProject ? openModelFromLibrary : openModelFromMetrics}
+            onOpenModel={openModelFromLibrary}
             modelLinks={metricsModelLinks}
           />
         </div>

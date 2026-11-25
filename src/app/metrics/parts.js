@@ -94,3 +94,30 @@ export const renderFieldRow = ({labelKey, errorPath, hint, span, children}) => <
   <div className='chiner-metrics-field-control'>{children}</div>
   {hint ? <p className='chiner-metrics-field-hint'><FormatMessage id={hint}/></p> : null}
 </div>;
+
+// 绑定状态 / 角色标签（关联页与血缘页共用；原在模型侧“指标关联”面板，决定 P2 移除该面板后迁到此处）
+const BINDING_ROLE_KEYS = {
+  COMPUTES_FROM: 'metrics.binding.role.computesFrom',
+  MATERIALIZES_INTO: 'metrics.binding.role.materializesInto',
+  CONSUMED_BY: 'metrics.binding.role.consumedBy',
+  SEMANTIC_MATCH: 'metrics.binding.role.semanticMatch',
+};
+
+const BINDING_STATE_KEYS = {
+  suggested: 'metrics.binding.state.suggested',
+  confirmed: 'metrics.binding.state.confirmed',
+  unresolved: 'metrics.binding.state.unresolved',
+  released: 'metrics.binding.state.released',
+};
+
+export const renderBindingStateTag = state => <span
+  className={`chiner-metrics-tag chiner-metrics-binding-state-${state}`}
+  data-testid={`metrics-binding-state-${state}`}>
+  <FormatMessage id={BINDING_STATE_KEYS[state] || 'metrics.binding.state.suggested'}/>
+</span>;
+
+export const renderRoleTag = role => <span
+  className={`chiner-metrics-tag chiner-metrics-binding-role-${role}`}
+  data-testid={`metrics-binding-role-${role}`}>
+  <FormatMessage id={BINDING_ROLE_KEYS[role] || BINDING_ROLE_KEYS.COMPUTES_FROM}/>
+</span>;

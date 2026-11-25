@@ -48,7 +48,7 @@ const Table = React.memo(forwardRef(({ prefix, data = {}, disableHeaderSort, sea
                                disableDragRow = true, freeze = false, reading = false,
                                fixHeader = true, openDict, defaultGroups, info, searchRef,
                                openConfig, isEntity, needHideInGraph, virtual = true,
-                               allFieldOptions, autoWidth, checkFieldsDelete},
+                               allFieldOptions, autoWidth},
                                      refInstance) => {
   const { lang } = useContext(ConfigContent);
   const { valueContext, valueSearch } = useContext(TableContent);
@@ -619,12 +619,6 @@ const Table = React.memo(forwardRef(({ prefix, data = {}, disableHeaderSort, sea
       const selectField = newFields[(minIndex - 1) < 0 ? 0 : minIndex - 1];
       updateSelectedFields((selectField && [selectField.id]) || empty);
     };
-    // M5B-R1 指标影响接缝：调用方（指标绑定目标实体/逻辑实体的字段表）传入检查时，
-    // 有影响先确认（确认才 applyDelete，取消零变更），无影响直接放行；其余调用不受影响
-    if (checkFieldsDelete
-      && checkFieldsDelete((fields || []).filter(f => selectedFields.includes(f.id)), applyDelete)) {
-      return;
-    }
     applyDelete();
   };
   const tableKeyDown = (e) => {

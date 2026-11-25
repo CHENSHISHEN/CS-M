@@ -1,5 +1,5 @@
 // 指标库独立项目的 UI 纯函数部分（Task F.2）：
-//  1) 工作台导航：module='metrics' 只有指标一个入口；数据项目导航不变；
+//  1) 工作台导航：module='metrics' 只有指标一个入口；数据项目不含指标入口（G.1）；
 //  2) 关联路径 resolveLinkPath / relativeLinkPath（相对 ↔ 绝对，POSIX 与 Windows）往返正确；
 //  3) 读取元数据旁路文件失败 → {ok:false, code:'LINK_FILE_MISSING' | 'LINK_FILE_INVALID'}，project 引用不变；
 //  4) 关联/重新定位前检查数据项目文件是否在旁路文件旁；取消关联未生效时引用不变；
@@ -111,9 +111,9 @@ ok('getWorkbenchPrimaryNavs(metrics) 只有指标一个入口（menuType 11）',
   assert.deepEqual(navs.map(nav => nav.id), ['metrics']);
   assert.equal(navs[0].menuType, '11');
 });
-ok('数据项目导航本任务不变（仍含模型与指标入口）', () => {
+ok('数据项目导航含模型入口、不含指标入口（G.1 决定 P2）', () => {
   const ids = getWorkbenchPrimaryNavs('data').map(nav => nav.id);
-  assert.ok(ids.indexOf('model') >= 0 && ids.indexOf('metrics') >= 0);
+  assert.ok(ids.indexOf('model') >= 0 && ids.indexOf('metrics') < 0);
   assert.deepEqual(getWorkbenchPrimaryNavs(undefined).map(nav => nav.id), ids);
 });
 ok('isMetricsLibrary 只认 module=metrics', () => {

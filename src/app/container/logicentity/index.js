@@ -12,8 +12,6 @@ import {subscribeEvent, unSubscribeEvent} from '../../../lib/subscribe';
 import NewLogicEntity from './NewLogicEntity';
 import CheckDetail from '../checkrule/CheckDetail';
 import ConceptLogicalLinks, {conceptLogicalLinksLabels} from '../../workbench/ConceptLogicalLinks';
-// M4B：逻辑实体“指标关联”页签（仅语义映射角色，语义设计态）
-import ModelMetricPanel from '../../metrics/ModelMetricPanel';
 
 // UX-13：编辑器顶部“生成物理模型”（挂在页签标题栏右侧；SimpleTab 会 clone 并注入 active，此处忽略）
 const ForwardAction = ({className, onClick}) => <div className={className}>
@@ -25,7 +23,7 @@ const ForwardAction = ({className, onClick}) => <div className={className}>
 const LogicEntity = React.memo(({prefix, dataSource, entity, tabDataChange, tabKey,
                              group, getConfig, saveUserData, getDataSource, setMenuType,
                               updateDataSource, param, hasRender, hasDestory, readOnly,
-                                  openCheckRuleConfig, jumpDetail, openMetric,
+                                  openCheckRuleConfig, jumpDetail,
                                   openForwardEngineering}) => {
   const eventId = Math.uuid();
   const [key, setKey] = useState(Math.uuid());
@@ -109,7 +107,6 @@ const LogicEntity = React.memo(({prefix, dataSource, entity, tabDataChange, tabK
               data={iniData}
               dataSource={dataSource}
               dataChange={dataChange}
-              updateDataSource={updateDataSource}
             />,
           },
           {
@@ -151,20 +148,6 @@ const LogicEntity = React.memo(({prefix, dataSource, entity, tabDataChange, tabK
             updateDataSource={updateDataSource}
             jumpDetail={_jumpDetail}
             readOnly={readOnly}/>,
-        },
-        {
-          // M4B：逻辑实体“指标关联”页签（SEMANTIC_MATCH 语义设计态，不建物理计算关系）
-          key: 'metricBindings',
-          title: FormatMessage.string({id: 'metrics.binding.tabTitle'}),
-          content: <ModelMetricPanel
-            collection='logicEntities'
-            objectId={entity}
-            dataSource={dataSource}
-            getDataSource={getDataSource}
-            updateDataSource={updateDataSource}
-            readOnly={readOnly}
-            onOpenMetric={openMetric}
-          />,
         },
         ]}
     />

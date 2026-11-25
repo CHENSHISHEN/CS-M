@@ -18,8 +18,6 @@ import {
 import {linkDeletionImpact} from '../../lib/concept_logical_links';
 // UX-02：root 总菜单与企业概念模型节点菜单共用的纯数据定义（稳定 key）
 import {getRootCreateMenu, getConceptModelCreateMenu} from '../../lib/model_catalog_menu';
-// M5B-R1：模型对象删除前指标影响（只读窄组件）
-import {summarizeMetricDeleteImpact, MetricDeleteImpactBody} from '../metrics/deleteImpact';
 
 const t = (key, data) => FormatMessage.string({id: `modelCatalog.${key}`, data});
 const collections = {
@@ -787,13 +785,6 @@ export default forwardRef(({source, getSource, onUpdate, onOpen, onCloseObject, 
           ? linkDeletionImpact(source, {conceptIds: [node.objectId]})
           : (node.objectType === 'logicEntity'
             ? linkDeletionImpact(source, {logicalIds: [node.objectId]}) : null);
-        // M5B-R1：三层模型对象删除前指标影响（只读 getLineageImpact，直接/传递按
-        // revisionId 去重，名称+编码+版本展示）；无指标元数据/无影响不增加阻扰，
-        // 确认后仍走原删除流程
-        const metricImpact = ['entity', 'logicEntity', 'conceptEntity']
-          .indexOf(node.objectType) >= 0
-          ? summarizeMetricDeleteImpact(source,
-            [{collection: collections[node.objectType], objectId: node.objectId}]) : null;
         Modal.confirm({
           title: t('deleteObject'),
           message: <div>
@@ -801,8 +792,6 @@ export default forwardRef(({source, getSource, onUpdate, onOpen, onCloseObject, 
             {linkImpact?.count > 0 && <div className='chiner-catalog-impact'>
               {t('linkImpact', {count: linkImpact.count})}
             </div>}
-            {metricImpact && metricImpact.count > 0
-              && <MetricDeleteImpactBody summary={metricImpact}/>}
           </div>,
           onOk: () => {
             let src = current();

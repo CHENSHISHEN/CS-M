@@ -160,9 +160,7 @@ const DATA_WORKBENCH_PRIMARY_NAVS = () => ([
   {id: 'model', menuType: '1', icon: 'fa-table', activeMenuTypes: ['1', '2']},
   // S3：资源总览（menuType 10）——真实统计面板，独立左轨入口
   {id: 'overview', menuType: '10', icon: 'fa-tachometer', activeMenuTypes: ['10']},
-  // M2：指标平台（menuType 11）——独立全宽模块，与数据建模共享同一项目模型与
-  // 元数据（module=data 身份不变，切换入口不写 dataSource.module）
-  {id: 'metrics', menuType: '11', icon: 'fa-line-chart', activeMenuTypes: ['11']},
+  // 决定 P2：指标平台已独立为指标库项目（module=metrics），数据项目左轨不再有指标入口
   {id: 'database', menuType: '9', icon: 'fa-database', activeMenuTypes: ['9']},
   // 与旧布局一致：只读模式隐藏数据标准与版本入口（对应旧 TabItem key=6/4 的 hidden 语义）
   {id: 'standard', menuType: '6', icon: 'fa-book', activeMenuTypes: ['6'], readOnlyHidden: true},
