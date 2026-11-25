@@ -195,7 +195,8 @@ const resolveSaveMetadataId = async (current, data, saveAs, info) => {
 // 仍是本项目时：引用未变则发布 canonical 已存快照；落盘窗口内 redux 已被其他入口更新则不覆盖新变更
 // （保持脏状态），只把本次落盘使用的 metadataId 并入当前数据，使下次保存沿用同一身份。
 // 保存开始时 redux 就已不是本项目（排队期间切走又重新打开）：只并入 ID，不动 memoryCache。
-const publishSavedProject = (dispatch, getState, start, tempData, info) => {
+// 另存为（savedPath 为新路径）时，指标库当前数据的模型来源仍相对旧位置 info：一并按新位置重算后并入。
+const publishSavedProject = (dispatch, getState, start, tempData, info, savedPath) => {
   const core = getState()?.core || {};
   if (core.info !== info) return false;
   if (start.same) setMemoryCache('data', tempData);
@@ -204,8 +205,14 @@ const publishSavedProject = (dispatch, getState, start, tempData, info) => {
     return true;
   }
   const current = core.data;
-  if (current && typeof current === 'object' && current.metadataId !== tempData.metadataId) {
-    dispatch(updateProject({...current, metadataId: tempData.metadataId}));
+  if (current && typeof current === 'object') {
+    const patch = {};
+    if (current.metadataId !== tempData.metadataId) patch.metadataId = tempData.metadataId;
+    if (current.module === 'metrics' && savedPath && savedPath !== info) {
+      const links = rebaseModelLinks(current.modelLinks, info, savedPath);
+      if (links !== current.modelLinks) patch.modelLinks = links;
+    }
+    if (Object.keys(patch).length > 0) dispatch(updateProject({...current, ...patch}));
   }
   return true;
 };
@@ -257,7 +264,7 @@ export const saveProject = (data, title, saveAs, callback) => {
           tempData.name = name;
           trackProjectVersion(path, tempData);
           // 已切换到其他项目时不得把其 info 改成本项目的新路径
-          if (publishSavedProject(dispatch, getState, start, tempData, info)) {
+          if (publishSavedProject(dispatch, getState, start, tempData, info, path)) {
             dispatch(updateProjectInfo(path));
           }
           // 旁路文件跟随另存为后的新路径
@@ -493,9 +500,12 @@ export const renameProject = (newData, oldData, title, dataInfo) => {
           rollbackDirectories.push(renameVersion(oldFilePath, newFilePath, oldData, newData));
           rollbackDirectories.push(renameBackupAllFile(oldFilePath, newFilePath, oldData, newData));
         }
-        await saveJsonPromise(newFilePath, _.omit({
-          ...oldData, ...newData, updatedTime: moment().format('YYYY-M-D HH:mm:ss'),
-        }, ['path']), false, moving, true);
+        const merged = {...oldData, ...newData, updatedTime: moment().format('YYYY-M-D HH:mm:ss')};
+        // 指标库：模型来源存的是相对项目文件的路径，移动/改名后按新文件位置重算（同目录改名时不变）
+        if (merged.module === 'metrics' && Array.isArray(merged.modelLinks)) {
+          merged.modelLinks = rebaseModelLinks(merged.modelLinks, oldFilePath, newFilePath);
+        }
+        await saveJsonPromise(newFilePath, _.omit(merged, ['path']), false, moving, true);
         written = true;
         historyAttempted = true;
         await withCallback(cb => updateHistory(oldHistory, newHistory, cb)(dispatch, getState));

@@ -58,7 +58,7 @@ export const sidecarErrorReason = (error) => {
 
 const parseDoc = (raw) => {
   try {
-    const doc = JSON.parse(String(raw).replace(/^﻿/, ''));
+    const doc = JSON.parse(String(raw).replace(/^\uFEFF/, ''));
     return doc != null && typeof doc === 'object' && doc.meta != null && typeof doc.meta === 'object'
       ? doc : null;
   } catch (error) {

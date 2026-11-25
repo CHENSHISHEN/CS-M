@@ -373,6 +373,13 @@ test('saveProject：另存为与普通保存两个分支都在保存成功之后
   assert.match(normalBranch, /writeModelSidecar\(info,/);
 });
 
+test('M-5 源码不含原始 BOM 字符（正则里用 \\uFEFF 转义）', () => {
+  ['src/lib/metadata/sidecar.js', 'src/app/metrics/modelLinks.js', 'src/actions/core/index.js'].forEach((rel) => {
+    const source = fs.readFileSync(path.join(PROJECT_ROOT, rel), 'utf8');
+    assert.equal(source.indexOf('\uFEFF'), -1, `${rel} 含原始 U+FEFF`);
+  });
+});
+
 (async () => {
   for (const {name, fn} of tests) {
     try {

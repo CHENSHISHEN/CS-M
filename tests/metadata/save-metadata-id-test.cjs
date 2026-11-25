@@ -570,6 +570,51 @@ test('saveProject 另存为：指标库模型来源路径按新位置重算（�
   assert.equal(env.files.size, 0, '指标库不写旁路文件');
 });
 
+test('M-3 指标库另存为期间 redux 被替换：redux 中模型来源按新位置重算，新变更保留', async () => {
+  const env = setup();
+  const library = {
+    ...metricApi.createMetricsProject({name: '订单', metadataId: 'ML'}),
+    modelLinks: [{projectId: 'dp', projectName: '交易', projectFile: '交易.pdma.json',
+      path: '../data/交易.metadata.json', snapshot: {}, syncedAt: 'T'}],
+  };
+  env.hooks.saveAsPath = '/archive/2026/订单.pdma.json';
+  openProject(env, library, '/work/metrics/订单.pdma.json');
+  // 落盘窗口内其他入口更新 redux：新描述 + 新增一条关联（路径仍相对旧位置）
+  const newer = {
+    ...library,
+    describe: '新描述',
+    modelLinks: library.modelLinks.concat([{projectId: 'dp2', projectName: '库存',
+      projectFile: '库存.pdma.json', path: '库存.metadata.json', snapshot: {}, syncedAt: 'T'}]),
+  };
+  env.hooks.beforeSaveResolves = async () => {
+    env.hooks.beforeSaveResolves = null;
+    env.dispatch(env.actions.updateProject(newer));
+  };
+  const result = await env.save(env.getState().core.data, true);
+  assert.equal(result.ok, true, String(result.error));
+  const core = env.getState().core;
+  assert.equal(core.info, '/archive/2026/订单.pdma.json');
+  assert.equal(core.data.describe, '新描述', '新变更保留');
+  assert.equal(core.data.metadataId, 'ML');
+  assert.deepEqual(core.data.modelLinks.map(link => link.path),
+    ['../../work/data/交易.metadata.json', '../../work/metrics/库存.metadata.json']);
+  assert.equal(newer.modelLinks[0].path, '../data/交易.metadata.json', '不修改 redux 中的旧对象');
+});
+
+test('M-3 数据项目另存为期间 redux 被替换：只并入 ID，不加 modelLinks', async () => {
+  const env = setup();
+  openProject(env, makeData());
+  const newer = makeData({describe: '新描述'});
+  env.hooks.beforeSaveResolves = async () => {
+    env.hooks.beforeSaveResolves = null;
+    env.dispatch(env.actions.updateProject(newer));
+  };
+  await env.save(env.getState().core.data, true);
+  const data = env.getState().core.data;
+  assert.equal('modelLinks' in data, false);
+  assert.deepEqual(Object.keys(data).sort(), Object.keys(newer).concat(['metadataId']).sort());
+});
+
 test('removeProject：删除工程文件的同时删除旁路文件；旁路文件不存在不报错', async () => {
   const env = setup();
   openProject(env, makeData());
@@ -605,6 +650,59 @@ test('renameProject 移动时旁路文件迁移失败：改名照常成功，旧
     {name: '销售订单', path: '/q'}, {name: '订单', path: INFO}, 'rename', {path: INFO}));
   assert.equal(ok, true);
   assert.equal(env.files.size, 0);
+});
+
+const METRICS_FILE = '/work/metrics/订单.pdma.json';
+const makeLibrary = () => ({
+  ...metricApi.createMetricsProject({name: '订单', metadataId: 'ML'}),
+  modelLinks: [
+    {projectId: 'dp', projectName: '交易', projectFile: '交易.pdma.json',
+      path: '../data/交易.metadata.json', snapshot: {}, syncedAt: 'T'},
+    {projectId: 'abs', projectName: '外部', projectFile: '外部.pdma.json',
+      path: 'D:\\other\\外部.metadata.json', snapshot: {}, syncedAt: 'T'},
+  ],
+});
+const renameTo = async (env, oldData, oldFile, newData) => env.dispatch(env.actions.renameProject(
+  newData, oldData, 'rename', {path: oldFile}));
+
+test('I-1 renameProject 移动指标库：模型来源路径按新位置重算，仍指向原旁路文件', async () => {
+  const env = setup();
+  const library = makeLibrary();
+  env.disk.set(METRICS_FILE, [clone(library)]);
+  const ok = await renameTo(env, library, METRICS_FILE, {name: '订单', path: '/archive/2026'});
+  assert.equal(ok, true);
+  const written = env.disk.get('/archive/2026/订单.pdma.json').slice(-1)[0];
+  assert.deepEqual(written.modelLinks.map(link => link.path),
+    ['../../work/data/交易.metadata.json', 'D:\\other\\外部.metadata.json'], '跨根的绝对路径保持原样');
+  assert.equal(linkPath.resolveLinkPath('/archive/2026/订单.pdma.json', written.modelLinks[0].path),
+    '/work/data/交易.metadata.json');
+  assert.equal(library.modelLinks[0].path, '../data/交易.metadata.json', '不修改入参');
+  assert.equal(env.disk.has(METRICS_FILE), false);
+});
+
+test('I-1 renameProject 同目录改名指标库：模型来源路径不变', async () => {
+  const env = setup();
+  const library = makeLibrary();
+  env.disk.set(METRICS_FILE, [clone(library)]);
+  const ok = await renameTo(env, library, METRICS_FILE, {name: '销售', path: '/work/metrics'});
+  assert.equal(ok, true);
+  const written = env.disk.get('/work/metrics/销售.pdma.json').slice(-1)[0];
+  assert.deepEqual(written.modelLinks, library.modelLinks);
+});
+
+test('I-1 renameProject 移动数据/画图项目：写出内容仍为旧数据合并新信息（不动 modelLinks 等键）', async () => {
+  for (const data of [makeData({modelLinks: [{path: 'x.metadata.json'}]}),
+    {name: '图', module: 'drawing', drawings: [], metadataId: 'D'}]) {
+    const env = setup();
+    env.disk.set(INFO, [clone(data)]);
+    const newData = {name: '新', path: '/q', describe: '描述'};
+    const ok = await renameTo(env, data, INFO, newData);
+    assert.equal(ok, true);
+    const written = env.disk.get('/q/新.pdma.json').slice(-1)[0];
+    const {updatedTime, ...rest} = written;
+    assert.ok(updatedTime);
+    assert.deepEqual(rest, {...clone(data), name: '新', describe: '描述'});
+  }
 });
 
 (async () => {

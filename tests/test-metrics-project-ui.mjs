@@ -23,6 +23,9 @@ import {
   syncLinkFromFile, unlinkLink, modelOfObject, createMetricsLibraryRunner, isMetricsLibrary,
   rebaseModelLinks,
 } from '../src/app/metrics/modelLinks';
+import {
+  guidanceOf, docReasonKeyOf, isLinkError, LINK_ERROR_CODES, MODEL_DOC_INVALID_KEY,
+} from '../src/app/metrics/errorGuidance';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const read = rel => fs.readFileSync(path.join(ROOT, rel), 'utf8');
@@ -353,6 +356,76 @@ ok('新增文案 zh/en 齐全', () => {
       assert.ok(lookup(zh, key), `zh ${key}`);
       assert.ok(lookup(en, key), `en ${key}`);
     });
+});
+
+ok('M-2 模型来源页错误：关联类错误码给出关联专用引导，不再提示“先发布所需版本”', () => {
+  const generic = guidanceOf({code: 'REQUIRED'});
+  assert.deepEqual(generic, {impactKey: 'metrics.err.impactValidation', nextKey: 'metrics.err.nextValidation'});
+  assert.deepEqual(guidanceOf({code: 'READ_ONLY'}).nextKey, 'metrics.err.nextReadonly');
+  assert.deepEqual(guidanceOf({code: 'REVISION_CONFLICT'}).nextKey, 'metrics.err.nextState');
+  // 兼容旧调用：直接传错误码
+  assert.deepEqual(guidanceOf('READ_ONLY').nextKey, 'metrics.err.nextReadonly');
+  const expected = {
+    LINK_FILE_MISSING: 'metrics.err.nextLinkRelocate',
+    LINK_IDENTITY_MISMATCH: 'metrics.err.nextLinkRelocate',
+    LINK_FILE_INVALID: 'metrics.err.nextLinkResave',
+    LINK_FILE_NOT_SIDECAR: 'metrics.err.nextLinkPick',
+    MODEL_SELF_LINK: 'metrics.err.nextLinkPick',
+    MODEL_ALREADY_LINKED: 'metrics.err.nextLinkExisting',
+    MODEL_ID_CONFLICT: 'metrics.err.nextLinkConflict',
+    MODEL_LINK_NOT_FOUND: 'metrics.err.nextLinkNotFound',
+  };
+  assert.deepEqual(LINK_ERROR_CODES.slice().sort(), Object.keys(expected).sort());
+  Object.keys(expected).forEach((code) => {
+    const guidance = guidanceOf({code});
+    assert.equal(guidance.impactKey, 'metrics.err.impactLink', code);
+    assert.equal(guidance.nextKey, expected[code], code);
+    assert.equal(isLinkError({code}), true, code);
+  });
+  // 元数据文档校验失败（任意校验码）：重新保存数据项目
+  ['DUPLICATE_GID', 'DANGLING_RELATION', 'INVALID_GID', 'FOREIGN_GID', 'INVALID_DOC'].forEach((code) => {
+    const error = {code, messageKey: MODEL_DOC_INVALID_KEY};
+    assert.equal(guidanceOf(error).nextKey, 'metrics.err.nextLinkResave', code);
+    assert.equal(isLinkError(error), true, code);
+  });
+  assert.equal(isLinkError({code: 'REQUIRED'}), false);
+  assert.equal(isLinkError(null), false);
+  [...new Set(Object.values(expected).concat(['metrics.err.impactLink']))].forEach((key) => {
+    assert.ok(lookup(zh, key), `zh ${key}`);
+    assert.ok(lookup(en, key), `en ${key}`);
+    assert.ok(!/发布/.test(lookup(zh, key)), `${key} 不应提示发布`);
+  });
+});
+
+ok('M-2 元数据校验码 → 可读原因；文案不再直出 {code}/{path}', () => {
+  const codes = ['INVALID_DOC', 'UNSUPPORTED_FORMAT_VERSION', 'INVALID_GID', 'DUPLICATE_GID', 'FOREIGN_GID',
+    'OBJECT_ID_MISMATCH', 'INVALID_LAYER', 'INVALID_PARENT', 'INVALID_RELATION_TYPE', 'DANGLING_RELATION'];
+  const keys = codes.map(docReasonKeyOf);
+  assert.equal(new Set(keys).size, codes.length, '每个校验码有自己的原因');
+  keys.concat([docReasonKeyOf('SOMETHING_NEW'), docReasonKeyOf(undefined)]).forEach((key) => {
+    assert.ok(lookup(zh, key) && lookup(en, key), key);
+    assert.ok(!/[A-Z]{3,}_[A-Z]/.test(lookup(zh, key)), `${key} 不含错误码`);
+  });
+  assert.equal(docReasonKeyOf('SOMETHING_NEW'), 'metrics.err.docReason.unknown');
+  // 真实 linkModel 返回的校验错误使用该文案键
+  const doc = exportModelMetadata({metadataId: 'dp', entities: [{id: 'e1', defKey: 'a', fields: []}]}, {});
+  const broken = {...doc, objects: doc.objects.concat([doc.objects[0]])};
+  const result = metricApi.linkModel(metricApi.createMetricsProject({name: 'L', metadataId: 'ML'}),
+    broken, 'x.metadata.json', {now: 'T'});
+  assert.equal(result.ok, false);
+  assert.equal(result.errors[0].code, 'DUPLICATE_GID');
+  assert.equal(result.errors[0].messageKey, MODEL_DOC_INVALID_KEY);
+  [zh, en].forEach((lang) => {
+    const text = lookup(lang, MODEL_DOC_INVALID_KEY);
+    assert.ok(text.includes('{reason}') && !text.includes('{code}') && !text.includes('{path}'), text);
+  });
+});
+
+ok('M-2 错误清单：关联类错误隐藏原始路径与错误码（只留在技术详情中），文档无效文案带可读原因', () => {
+  const parts = read('src/app/metrics/parts.js');
+  assert.ok(parts.includes("from './errorGuidance'"), 'parts.js 使用 errorGuidance');
+  assert.ok(!/const guidanceOf = /.test(parts), 'parts.js 不再自带 guidanceOf');
+  assert.ok(parts.includes('isLinkError(error)') && parts.includes('docReasonKeyOf('));
 });
 
 console.log(`\ntest-metrics-project-ui: ${count} passed`);

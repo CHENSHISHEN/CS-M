@@ -10,7 +10,7 @@ import {
   buildMetricsModelView, mergeMetricsView, linkModel, syncModel, relinkModel, unlinkModel,
   METRICS_PROJECT_MODULE,
 } from '../../lib/metric_platform';
-import {resolveLinkPath, relativeLinkPath} from '../../lib/metrics/linkPath';
+import {resolveLinkPath, relativeLinkPath, isText} from '../../lib/metrics/linkPath';
 
 export {resolveLinkPath, relativeLinkPath, rebaseModelLinks} from '../../lib/metrics/linkPath';
 
@@ -18,7 +18,6 @@ export const isMetricsLibrary = dataSource =>
   dataSource != null && dataSource.module === METRICS_PROJECT_MODULE;
 
 // ---- 读取元数据旁路文件 ----
-const isText = value => typeof value === 'string' && value !== '';
 const SIDECAR_SUFFIX = /\.metadata\.json$/i;
 const FILE_MESSAGE_KEYS = {
   LINK_FILE_MISSING: 'metrics.links.fileMissing',

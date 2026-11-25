@@ -6,7 +6,7 @@
 
 const DRIVE_RE = /^([A-Za-z]):[\\/]/;
 const UNC_RE = /^[\\/]{2}([^\\/]+)[\\/]+([^\\/]+)/;
-const isText = value => typeof value === 'string' && value !== '';
+export const isText = value => typeof value === 'string' && value !== '';
 const splitSegments = text => text.split(/[\\/]+/).filter(part => part !== '');
 
 // 绝对路径 → {root, key（比较用）, windows, segments}；非绝对路径为 null
