@@ -10,6 +10,9 @@
 //  4b) Task G.2：数据左轨顺序 模型/总览/标准/质量/交付/数据库/版本，“质量”=规则检查（menuType 5）；
 //  4c) Task H.1（决定 P4）：画图项目只有画图入口、业务项目只有业务入口；canNavigateToDataAsset 门控
 //      数据资产跳转（画图/业务/指标库只提示）；画图/业务项目不挂模型资源树/属性栏，顶栏只留保存/另存为/刷新/主题；
+//  4e) Task H.2：画图/业务（src/app/drawing、src/app/business、src/lib/drawing_platform.js、src/lib/businessStorage.js）
+//      不 import container/workbench/metrics 与 src/lib/metrics、src/lib/metadata；反向 container/workbench/metrics
+//      不 import 画图/业务目录；src/** 中只有宿主同时引用两侧；白名单在文件顶部，每条带原因；
 //  5) 旧数据项目（含合法的 profile.metricPlatform 存储）经打开（transformationData）与数据侧写操作
 //     （建表、删字段 + 保存）后 metricPlatform 深相等（Review Focus 5）；夹具先自检“确实能被指标失效写入改变”。
 // 运行: node tests/test-module-boundaries.cjs（仓库根目录）。数据均为合成夹具。
@@ -22,6 +25,13 @@ const ROOT = path.resolve(__dirname, '..');
 const babel = require(path.join(ROOT, 'node_modules/@babel/core'));
 const lodash = require(path.join(ROOT, 'node_modules/lodash'));
 const {loadEsModule, loadMetricApi} = require('./metrics/loader.cjs');
+
+// ---- Task H.2 依赖边界白名单（画图/业务 ⟷ 数据/指标）：'来源文件 -> 目标文件': 原因 ----
+// 只列确实无法廉价切断、或属于共享能力的直接 import；新增条目必须写明原因（失效条目由测试强制删除）。
+// 当前为空：src/app/drawing/platform/DocumentEditor.js -> src/app/ai/integration/{aiRuntime,DrawingAiPanel} 是
+// 共享 AI 能力，src/app/ai/** 不在禁止集合内，无需列入；别名 components/style 是共享 UI/样式，同样允许。
+const DRAWING_DATA_BOUNDARY_ALLOW = {
+};
 
 const rel = file => path.relative(ROOT, file).split(path.sep).join('/');
 const read = file => fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -44,9 +54,16 @@ const SPECIFIER_PATTERNS = [
   /\brequire\(\s*['"]([^'"]+)['"]\s*\)/g,
   /\bimport\(\s*['"]([^'"]+)['"]\s*\)/g,
 ];
+// webpack 别名（config/webpack.*.config.js resolve.alias）：components -> src/components，style -> src/style/index.less。
+// 解析为仓库路径以免别名成为扫描盲区；它们都是全项目共享的 UI/样式，不落在任何边界规则的禁止集合内。
+const WEBPACK_ALIASES = {components: 'src/components', style: 'src/style/index.less'};
 const resolveSpecifier = (fromFile, specifier) => {
-  if (!specifier.startsWith('.')) return null; // 包名/别名（components 等）不属于 src/app/metrics
-  const base = path.resolve(path.dirname(fromFile), specifier);
+  const aliasKey = Object.keys(WEBPACK_ALIASES)
+    .filter(key => specifier === key || specifier.startsWith(`${key}/`))[0];
+  if (!specifier.startsWith('.') && !aliasKey) return null; // 包名（react、lodash 等）
+  const base = aliasKey
+    ? path.join(ROOT, WEBPACK_ALIASES[aliasKey], specifier.slice(aliasKey.length))
+    : path.resolve(path.dirname(fromFile), specifier);
   const candidates = [base, `${base}.js`, `${base}.jsx`, path.join(base, 'index.js')];
   const hit = candidates.find(c => fs.existsSync(c) && fs.statSync(c).isFile());
   return rel(hit || base);
@@ -382,7 +399,65 @@ test('新增文案 platformV3.* 跨模块提示与残留数据模型提示 zh/en
   assert.ok(/[A-Za-z]/.test(lookup('src/lang/en.js')) && !/[\u4e00-\u9fff]/.test(lookup('src/lang/en.js')));
 });
 
-// ---- 5) 旧数据项目的 profile.metricPlatform 经数据侧写操作不变 ----
+// ---- 4e) Task H.2：画图/业务 与 数据/指标 之间的代码依赖边界（宿主 src/app/main/index.js 可同时引用两侧） ----
+const under = dirs => target => dirs.some(dir => target === dir || target.startsWith(`${dir}/`));
+const DRAWING_SIDE_DIRS = ['src/app/drawing', 'src/app/business'];
+const DRAWING_SIDE_FILES = ['src/lib/drawing_platform.js', 'src/lib/businessStorage.js'];
+const isDataSideTarget = under(['src/app/container', 'src/app/workbench', 'src/app/metrics',
+  'src/lib/metrics', 'src/lib/metadata']);
+const isDrawingSideTarget = under(DRAWING_SIDE_DIRS);
+const boundaryViolations = (sources, isForbidden) => {
+  const found = [];
+  sources.forEach((file) => {
+    importsOf(file).filter(isForbidden).forEach(t => found.push(`${rel(file)} -> ${t}`));
+  });
+  return found;
+};
+const drawingSideSources = () => DRAWING_SIDE_DIRS.map(dir => walk(path.join(ROOT, dir)))
+  .reduce((all, files) => all.concat(files), [])
+  .concat(DRAWING_SIDE_FILES.map(file => path.join(ROOT, file)));
+const dataSideSources = () => ['src/app/container', 'src/app/workbench', 'src/app/metrics']
+  .map(dir => walk(path.join(ROOT, dir))).reduce((all, files) => all.concat(files), []);
+
+test('H.2 扫描器自检：别名解析、画图/业务源文件存在、宿主同时引用两侧', () => {
+  assert.ok(importsOf(path.join(ROOT, 'src/app/drawing/DrawingCanvas.js')).indexOf('src/components/index.js') >= 0,
+    'components 别名应解析为 src/components/index.js');
+  DRAWING_SIDE_FILES.forEach(file => assert.ok(fs.existsSync(path.join(ROOT, file)), `${file} 存在`));
+  assert.ok(drawingSideSources().length > DRAWING_SIDE_FILES.length, '画图/业务目录有源文件');
+  const host = importsOf(path.join(ROOT, 'src/app/main/index.js'));
+  assert.ok(host.some(isDrawingSideTarget), '宿主引用画图/业务');
+  assert.ok(host.some(isDataSideTarget), '宿主引用数据/指标');
+});
+
+test('H.2 白名单条目仍真实存在（失效条目须删除）', () => {
+  const actual = boundaryViolations(drawingSideSources(), isDataSideTarget)
+    .concat(boundaryViolations(dataSideSources(), isDrawingSideTarget));
+  assert.deepEqual(Object.keys(DRAWING_DATA_BOUNDARY_ALLOW).filter(edge => actual.indexOf(edge) < 0), []);
+  Object.keys(DRAWING_DATA_BOUNDARY_ALLOW).forEach(edge =>
+    assert.ok(String(DRAWING_DATA_BOUNDARY_ALLOW[edge]).trim(), `${edge} 缺原因`));
+});
+
+test('H.2 画图/业务（含 drawing_platform / businessStorage）不引用 container/workbench/metrics 与 lib/metrics、lib/metadata', () => {
+  const violations = boundaryViolations(drawingSideSources(), isDataSideTarget)
+    .filter(edge => !DRAWING_DATA_BOUNDARY_ALLOW[edge]);
+  assert.deepEqual(violations, []);
+});
+
+test('H.2 反向：container/workbench/metrics 不引用 src/app/drawing/**、src/app/business/**', () => {
+  const violations = boundaryViolations(dataSideSources(), isDrawingSideTarget)
+    .filter(edge => !DRAWING_DATA_BOUNDARY_ALLOW[edge]);
+  assert.deepEqual(violations, []);
+});
+
+test('H.2 src/** 中只有宿主 src/app/main/index.js 同时引用画图/业务与数据/指标两侧', () => {
+  const both = walk(path.join(ROOT, 'src')).filter((file) => {
+    const targets = importsOf(file);
+    return targets.some(isDrawingSideTarget) && targets.some(isDataSideTarget);
+  }).map(rel);
+  assert.deepEqual(both, ['src/app/main/index.js']);
+});
+
+// ---- 5)旧数据项目的 profile.metricPlatform 经数据侧写操作不变 ----
 let sequence = 0;
 const testMath = Object.create(Math);
 testMath.uuid = () => `generated-${++sequence}`;
