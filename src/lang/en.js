@@ -174,6 +174,7 @@ export default {
         "mappingHint": "Explicit design mappings; no automatic generation or ETL lineage is implied.",
         "addMapping": "Add model mapping",
         "returnToPlatform": "Return to modeling",
+        "dataAssetInDataProject": "This reference is in a data modeling project. Open that project to view it.",
         "outline": "Topic outline",
         "organizationOutline": "Organization outline",
         "newOrganization": "New organization",

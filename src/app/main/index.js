@@ -116,6 +116,8 @@ import {
   clampWorkbenchInspectorWidth,
   isDataWorkbenchModule,
   isMetricsLibraryCommandBlocked,
+  isPlatformProjectCommandBlocked,
+  canNavigateToDataAsset,
   workbenchInspectorHidden,
   workbenchSidebarHidden,
 } from '../workbench/navigation';
@@ -175,6 +177,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   //const [menus, setMenus] = useState([]);
   // F.2：指标库独立项目（module=metrics）整页渲染指标工作台（menuType 11），不挂模型资源树/属性栏
   const isMetricsProject = isMetricsLibrary(restProps?.dataSource);
+  // H.1（决定 P4）：画图/业务独立项目只保留各自工作区，不挂模型资源树/编辑区/属性栏与数据侧弹窗
+  const isPlatformProject = !isDataWorkbenchModule(restProps?.dataSource?.module);
   const [menuType, setMenuType] = useState(() => (
     restProps?.dataSource?.module === 'drawing' ? '7' : (
       restProps?.dataSource?.module === 'business' ? '8' : (
@@ -1902,6 +1906,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   const _openModal = (name, active) => {
     // F.2：设置/数据库等弹窗都面向数据项目（会写 profile/dbConn），指标库独立项目不打开
     if (isMetricsLibrary(dataSourceRef.current)) return;
+    // H.1：画图/业务独立项目同样不打开数据侧弹窗（设置/数据库连接等会写 profile/dbConn）
+    if (isPlatformProject) return;
     let modal = null;
     let Com = '';
     let title = '';
@@ -2098,6 +2104,11 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   const navigatePlatform = request => {
     if (request.module === 'drawing') {setDrawingSession({view: 'documents', active: request.id, locate: request.cellId ? {id: request.cellId, nonce: Date.now()} : null});setPlatformReturn(menuType);setMenuType('7');return;}
     if (request.module === 'business') {setPlatformReturn(menuType);setPlatformRequest({...request, nonce: Date.now()});setMenuType('8');return;}
+    // H.1：数据资产只在数据建模项目里可跳转；画图/业务项目给出可读提示，不切换工作区
+    if (!canNavigateToDataAsset(dataSourceRef.current?.module)) {
+      Message.warring({title: FormatMessage.string({id: 'platformV3.dataAssetInDataProject'})});
+      return;
+    }
     const key = request.collection || 'diagrams';
     const asset = (getPlatformSource()[key === 'diagramRefs' ? 'diagrams' : key] || []).find(d => d.id === request.id);
     if (!asset) return;
@@ -2271,6 +2282,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   const iconClick = (e, key) => {
     // F.2：指标库独立项目只接受保存/另存为/刷新/主题，其余命令会把数据项目结构写进指标库
     if (isMetricsLibraryCommandBlocked(dataSourceRef.current?.module, key)) return;
+    // H.1：画图/业务独立项目同样只接受保存/另存为/刷新/主题，避免把数据模型集合写进画图/业务文件
+    if (isPlatformProjectCommandBlocked(dataSourceRef.current?.module, key)) return;
     switch (key) {
       case 'save': saveProject();break;
       case 'refresh': refreshProject();break;
@@ -2786,6 +2799,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
         compact={wbWindowWidth <= 1280}
         dataPlatform={isDataWorkbenchModule(restProps.dataSource?.module)}
         metricsLibrary={isMetricsProject}
+        platformProject={isPlatformProject}
       />
       {menuType === '7' ? (
         <div className={`${currentPrefix}-home-drawing-area`}>
@@ -2836,8 +2850,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           />
         </div>
       ) : null}
-      {/* F.2：指标库独立项目不挂模型资源树、编辑区与属性栏 */}
-      {isMetricsProject ? null : <div
+      {/* F.2：指标库独立项目不挂模型资源树、编辑区与属性栏；H.1：画图/业务独立项目同理 */}
+      {(isMetricsProject || isPlatformProject) ? null : <div
         className={`${currentPrefix}-home-resize-container`}
         style={{display: (menuType === '7' || menuType === '8' || menuType === '11') ? 'none' : undefined}}>
         <WorkbenchSidebar
@@ -2961,7 +2975,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           onCommit={(w) => wbPreviewSidebarWidth(w, true)}
         />
       </div>}
-      {isMetricsProject ? null : <div
+      {(isMetricsProject || isPlatformProject) ? null : <div
         className={`${currentPrefix}-home-resize-other`}
         style={{
           display: (menuType === '7' || menuType === '8' || menuType === '11') ? 'none' : undefined,
@@ -3001,7 +3015,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           空资源树，关闭恢复此前布局（wbInspectorOpen 原值），绘图/业务平台除外。
           R1 保活：打开过 AI 后（aiKeepAliveRef）检查器保持挂载，关闭只经
           home-wb-no-inspector 隐藏（display:none），AI 面板不卸载、状态不丢 */}
-      {!isMetricsProject && ((menuType !== '7' && menuType !== '8' && menuType !== '9' && menuType !== '10' && menuType !== '11' && activeTab?.type !== 'home') || aiForcedOpen || aiKeepAliveRef.current) && menuType !== '7' && menuType !== '8' && <WorkbenchInspector
+      {!isMetricsProject && !isPlatformProject && ((menuType !== '7' && menuType !== '8' && menuType !== '9' && menuType !== '10' && menuType !== '11' && activeTab?.type !== 'home') || aiForcedOpen || aiKeepAliveRef.current) && menuType !== '7' && menuType !== '8' && <WorkbenchInspector
         currentPrefix={currentPrefix}
         aiForced={aiForcedOpen}
         aiPanel={aiModelingPanelNode}

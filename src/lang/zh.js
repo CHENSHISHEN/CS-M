@@ -174,6 +174,7 @@ export default {
         "mappingHint": "显式建立设计映射；不代表自动生成，也不表示 ETL 血缘。",
         "addMapping": "添加模型映射",
         "returnToPlatform": "返回建模画图",
+        "dataAssetInDataProject": "该引用位于数据建模项目，请打开对应的数据建模项目查看",
         "outline": "主题大纲",
         "organizationOutline": "组织层级",
         "newOrganization": "新组织",

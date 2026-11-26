@@ -8,6 +8,8 @@
 //  3) 模型编辑器不再有“指标关联”页签，字段删除恢复为直接删除（无指标影响确认接缝）；
 //  4) getWorkbenchPrimaryNavs('data') 不含 metrics；指标库导航不变；
 //  4b) Task G.2：数据左轨顺序 模型/总览/标准/质量/交付/数据库/版本，“质量”=规则检查（menuType 5）；
+//  4c) Task H.1（决定 P4）：画图项目只有画图入口、业务项目只有业务入口；canNavigateToDataAsset 门控
+//      数据资产跳转（画图/业务/指标库只提示）；画图/业务项目不挂模型资源树/属性栏，顶栏只留保存/另存为/刷新/主题；
 //  5) 旧数据项目（含合法的 profile.metricPlatform 存储）经打开（transformationData）与数据侧写操作
 //     （建表、删字段 + 保存）后 metricPlatform 深相等（Review Focus 5）；夹具先自检“确实能被指标失效写入改变”。
 // 运行: node tests/test-module-boundaries.cjs（仓库根目录）。数据均为合成夹具。
@@ -198,11 +200,96 @@ test('左轨“质量”有专属线性图标；规则检查的次级入口保�
   const secondary = navigation.getWorkbenchSecondaryNavs().filter(nav => nav.id === 'checkrule')[0];
   assert.ok(secondary && secondary.menuType === '5', '次级规则检查入口仍在');
 });
-test("旧画图/业务项目导航本任务不变", () => {
-  assert.deepEqual(navigation.getWorkbenchPrimaryNavs('drawing').map(nav => nav.id),
-    ['model', 'business', 'drawing', 'standard', 'delivery', 'versions']);
-  assert.deepEqual(navigation.getWorkbenchPrimaryNavs('business').map(nav => nav.id),
-    ['model', 'business', 'drawing', 'standard', 'delivery', 'versions']);
+// ---- 4c) Task H.1（决定 P4）：画图/业务项目只保留各自导航，数据资产引用只提示不跳转 ----
+test("画图项目左轨只有画图（menuType 7），业务项目只有业务（menuType 8）", () => {
+  const drawing = navigation.getWorkbenchPrimaryNavs('drawing');
+  assert.deepEqual(drawing.map(nav => nav.id), ['drawing']);
+  assert.equal(drawing[0].menuType, '7');
+  const business = navigation.getWorkbenchPrimaryNavs('business');
+  assert.deepEqual(business.map(nav => nav.id), ['business']);
+  assert.equal(business[0].menuType, '8');
+});
+test('canNavigateToDataAsset：数据项目（含 module 缺失）可跳转，画图/业务/指标库不可', () => {
+  [undefined, null, '', 'data'].forEach(module =>
+    assert.equal(navigation.canNavigateToDataAsset(module), true, String(module)));
+  ['drawing', 'business', 'metrics'].forEach(module =>
+    assert.equal(navigation.canNavigateToDataAsset(module), false, module));
+});
+test('isPlatformProjectCommandBlocked：画图/业务项目顶栏只放行保存/另存为/刷新/主题；其他项目不受影响', () => {
+  assert.deepEqual(navigation.PLATFORM_PROJECT_COMMANDS, ['save', 'saveAs', 'refresh', 'theme']);
+  ['drawing', 'business'].forEach((module) => {
+    navigation.PLATFORM_PROJECT_COMMANDS.forEach(key =>
+      assert.equal(navigation.isPlatformProjectCommandBlocked(module, key), false, `${module} ${key}`));
+    ['pdman', 'importDDL', 'excel', 'db', 'domains', 'appCodes', 'importConfig', 'importDicts', 'toggleCase',
+      'configMenu', 'dbConnectMenu', 'compareDb', 'aiAssistant', 'history', 'word', 'html', 'sql', 'dict',
+      'png', 'svg', 'export-excel', 'forwardEngineering', 'compareTable', 'empty', 'logic', 'alignLeft',
+      undefined].forEach(key =>
+      assert.equal(navigation.isPlatformProjectCommandBlocked(module, key), true, `${module} ${String(key)}`));
+  });
+  ['data', undefined, 'metrics'].forEach(module =>
+    assert.equal(navigation.isPlatformProjectCommandBlocked(module, 'importConfig'), false, String(module)));
+});
+test('宿主：navigatePlatform 在画图/业务项目遇到数据资产请求时提示而不切换；iconClick/_openModal 先拦截', () => {
+  const host = read('src/app/main/index.js');
+  const nav = host.slice(host.indexOf('const navigatePlatform = request => {'));
+  const guard = nav.indexOf('if (!canNavigateToDataAsset(dataSourceRef.current?.module)) {');
+  assert.ok(guard > 0, 'navigatePlatform 缺数据资产门控');
+  assert.ok(guard < nav.indexOf("setMenuType('1')"), '门控须在切回模型域之前');
+  const body = nav.slice(guard, nav.indexOf('return;', guard));
+  assert.ok(body.indexOf("FormatMessage.string({id: 'platformV3.dataAssetInDataProject'})") > 0, '提示文案');
+  assert.equal(body.indexOf('setMenuType'), -1, '提示分支不切换工作区');
+  const iconClick = host.slice(host.indexOf('const iconClick = (e, key) => {'));
+  const block = iconClick.indexOf('isPlatformProjectCommandBlocked(dataSourceRef.current?.module, key)) return;');
+  assert.ok(block > 0 && block < iconClick.indexOf('switch (key)'), 'iconClick 在分支表之前拦截画图/业务项目');
+  const openModal = host.slice(host.indexOf('const _openModal = (name, active) => {'));
+  assert.ok(openModal.indexOf('if (isPlatformProject) return;') > 0
+    && openModal.indexOf('if (isPlatformProject) return;') < openModal.indexOf('let modal'), '_openModal 先拦截');
+  assert.ok(host.includes('platformProject={isPlatformProject}'), '顶栏收到画图/业务项目标记');
+});
+test('宿主：画图/业务项目不挂模型资源树、编辑区与属性栏', () => {
+  const host = read('src/app/main/index.js');
+  assert.ok(/const isPlatformProject = !isDataWorkbenchModule\(restProps\?\.dataSource\?\.module\);/.test(host));
+  [`className={\`\${currentPrefix}-home-resize-container\`}`, `className={\`\${currentPrefix}-home-resize-other\`}`]
+    .forEach((marker) => {
+      const at = host.indexOf(marker);
+      assert.ok(at > 0, marker);
+      assert.ok(host.slice(at - 120, at).includes('{(isMetricsProject || isPlatformProject) ? null : <div'), marker);
+    });
+  const at = host.indexOf('<WorkbenchInspector');
+  assert.ok(host.slice(at - 400, at).includes('{!isMetricsProject && !isPlatformProject && '), '属性栏按项目门控');
+});
+test('顶栏：画图/业务项目隐藏新建/数据库/导入/导出/工具/搜索，更多只留另存为与刷新', () => {
+  const shell = read('src/app/workbench/WorkbenchShell.js');
+  const topbar = shell.slice(shell.indexOf('export const WorkbenchTopbar'), shell.indexOf('export const WorkbenchSidebar'));
+  assert.ok(topbar.includes("if (isPlatformProjectCommandBlocked(platformProject ? 'drawing' : null, m.key)) return;"));
+  ["title={FormatMessage.string({id: 'toolbar.create'})}", "title={FormatMessage.string({id: 'toolbar.dbConnect'})}",
+    "title={FormatMessage.string({id: 'toolbar.import'})}", "title={FormatMessage.string({id: 'toolbar.export'})}",
+    "title={FormatMessage.string({id: 'toolbar.tool'})}", '<SearchSuggest'].forEach((marker) => {
+    const at = topbar.indexOf(marker);
+    assert.ok(at > 0, marker);
+    assert.ok(topbar.slice(Math.max(0, at - 220), at).includes('!platformProject &&'), `${marker} 受 platformProject 门控`);
+  });
+  const more = topbar.slice(topbar.indexOf('const moreMenus = useMemo'), topbar.indexOf('const aiEntry'));
+  const platformBranch = more.slice(more.indexOf('if (platformProject) {'));
+  assert.ok(more.indexOf('if (platformProject) {') > 0
+    && /^if \(platformProject\) \{\s*return saveAsRefresh\(\);\s*\}/.test(platformBranch), '更多菜单与指标库同样收窄');
+  assert.ok(!more.includes('aiAssistant') && !more.includes('configMenu'));
+});
+test('左轨：画图/业务项目不显示类型设置/规则检查等数据侧次级导航', () => {
+  const shell = read('src/app/workbench/WorkbenchShell.js');
+  const rail = shell.slice(shell.indexOf('export const WorkbenchRail'), shell.indexOf('export const WorkbenchStatusbar'));
+  const at = rail.indexOf('-wb-rail-secondary');
+  assert.ok(at > 0);
+  assert.ok(rail.slice(Math.max(0, at - 200), at).includes('{canNavigateToDataAsset(module) ? <div'), '次级导航只在数据项目显示');
+});
+test('新增文案 platformV3.dataAssetInDataProject zh/en 齐全', () => {
+  const lookup = (file) => {
+    const code = read(file);
+    const at = code.indexOf('"dataAssetInDataProject"');
+    return at > 0 ? code.slice(at, code.indexOf('\n', at)) : '';
+  };
+  assert.ok(lookup('src/lang/zh.js').includes('该引用位于数据建模项目'));
+  assert.ok(/[A-Za-z]/.test(lookup('src/lang/en.js')) && !/[\u4e00-\u9fff]/.test(lookup('src/lang/en.js')));
 });
 
 // ---- 5) 旧数据项目的 profile.metricPlatform 经数据侧写操作不变 ----

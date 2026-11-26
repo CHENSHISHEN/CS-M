@@ -11,7 +11,9 @@ import {
   getWorkbenchSecondaryNavs,
   isWorkbenchNavDisabled,
   isDataWorkbenchModule,
+  canNavigateToDataAsset,
   isMetricsLibraryCommandBlocked,
+  isPlatformProjectCommandBlocked,
   WB_SIDEBAR_MIN,
   WB_SIDEBAR_MAX,
   WB_INSPECTOR_MIN,
@@ -259,7 +261,8 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
                                             onToggleTheme, iconClick, openModal,
                                             onCreateObject, canvasExportable, compact, hideModelCreate, onReturnPlatform,
                                             onOpenAiAssistant, openForwardEngineering,
-                                            dataPlatform: dataPlatformProp, metricsLibrary}) => {
+                                            dataPlatform: dataPlatformProp, metricsLibrary,
+                                            platformProject}) => {
   const readOnly = mode === READING;
   const themeMode = dataSource?.profile?.themeMode;
   const menuClick = (m, e) => iconClick && iconClick(e, m.key);
@@ -290,7 +293,8 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   ]), []);
   // 整改 F2：仅数据建模平台（module=data/缺失）移除顶栏数据库入口（含 compact 折叠），
-  // 集中到左轨“数据库”工作区；独立业务/绘图项目保留原顶部数据库入口
+  // 集中到左轨“数据库”工作区；H.1 起独立业务/绘图项目也不再显示（platformProject 门控），
+  // 宿主未传 platformProject 时仍按原语义保留非数据平台的顶部数据库入口
   const dataPlatform = dataPlatformProp !== false;
   const dbMenus = useMemo(() => ([
     {key: 'dbConnectMenu', name: FormatMessage.string({id: 'toolbar.dbConnect'})},
@@ -400,11 +404,16 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
     // 更多仅保留安全入口，不暴露另存/设置/大小写/数据库维护等编辑路径；
     // AI 助手保留（只读项目仍可对话/预演，提交由网关 READ_ONLY 守卫阻断）
     // 指标库独立项目：更多里只保留另存为与刷新（AI/设置/历史等面向数据项目）
+    const saveAsRefresh = () => (readOnly ? [] : [
+      {key: 'saveAs', name: FormatMessage.string({id: 'toolbar.saveAs'})},
+      {key: 'refresh', name: FormatMessage.string({id: 'toolbar.refresh'})},
+    ]);
     if (metricsLibrary) {
-      return readOnly ? [] : [
-        {key: 'saveAs', name: FormatMessage.string({id: 'toolbar.saveAs'})},
-        {key: 'refresh', name: FormatMessage.string({id: 'toolbar.refresh'})},
-      ];
+      return saveAsRefresh();
+    }
+    // H.1：画图/业务独立项目同样只保留另存为与刷新
+    if (platformProject) {
+      return saveAsRefresh();
     }
     const aiEntry = onOpenAiAssistant ? [{
       key: 'aiAssistant', name: FormatMessage.string({id: 'toolbar.aiAssistant'}),
@@ -433,10 +442,11 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
     // toolMenus 随 canForward 变化（无前向工程入口的宿主不显示“生成物理模型”），compact 并入组须同步
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compact, themeMode, readOnly, onOpenAiAssistant, toolMenus, dbMenus, dataPlatform,
-    metricsLibrary]);
+    metricsLibrary, platformProject]);
   // 顶栏统一命令执行路径：桌面独立组与 compact 并入组走同一分支表，避免 key 被漏转发
   const runTopCommand = (m, e) => {
     if (isMetricsLibraryCommandBlocked(metricsLibrary ? 'metrics' : null, m.key)) return;
+    if (isPlatformProjectCommandBlocked(platformProject ? 'drawing' : null, m.key)) return;
     if (m.key === 'configMenu') {
       openModal && openModal('config');
     } else if (m.key === 'dbConnectMenu') {
@@ -475,7 +485,8 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
       </span>
     </div>
     <div className={`${currentPrefix}-wb-topbar-menus`}>
-      {!hideModelCreate && !metricsLibrary && <WbMenuButton
+      {/* H.1：画图/业务独立项目不显示新建/数据库/导入/导出/工具/搜索（均面向数据项目） */}
+      {!hideModelCreate && !metricsLibrary && !platformProject && <WbMenuButton
         currentPrefix={currentPrefix}
         title={FormatMessage.string({id: 'toolbar.create'})}
         icon='plus'
@@ -483,7 +494,7 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
         menuClick={(m) => onCreateObject && onCreateObject(m.key)}
         disabled={readOnly}
       />}
-      {!compact && !dataPlatform && !metricsLibrary && <WbMenuButton
+      {!compact && !dataPlatform && !metricsLibrary && !platformProject && <WbMenuButton
         currentPrefix={currentPrefix}
         title={FormatMessage.string({id: 'toolbar.dbConnect'})}
         icon='databaseIcon'
@@ -492,7 +503,7 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
         disabled={readOnly}
       />}
       {/* 指标库独立项目不显示导入/导出/工具（均面向数据项目） */}
-      {!metricsLibrary && <WbMenuButton
+      {!metricsLibrary && !platformProject && <WbMenuButton
         currentPrefix={currentPrefix}
         title={FormatMessage.string({id: 'toolbar.import'})}
         icon='import'
@@ -500,7 +511,7 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
         menuClick={menuClick}
         disabled={readOnly}
       />}
-      {!metricsLibrary && <WbMenuButton
+      {!metricsLibrary && !platformProject && <WbMenuButton
         currentPrefix={currentPrefix}
         title={FormatMessage.string({id: 'toolbar.export'})}
         icon='export'
@@ -508,7 +519,7 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
         menuClick={menuClick}
         disabled={readOnly}
       />}
-      {!compact && !metricsLibrary && <WbMenuButton
+      {!compact && !metricsLibrary && !platformProject && <WbMenuButton
         currentPrefix={currentPrefix}
         title={FormatMessage.string({id: 'toolbar.tool'})}
         icon='settings'
@@ -518,7 +529,7 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
       />}
     </div>
     <div className={`${currentPrefix}-wb-topbar-search`}>
-      {!metricsLibrary && <SearchSuggest
+      {!metricsLibrary && !platformProject && <SearchSuggest
         getSearchDataSource={getSearchDataSource}
         jumpPosition={jumpPosition}
         jumpDetail={jumpDetail}
@@ -1250,8 +1261,9 @@ export const WorkbenchRail = React.memo(({currentPrefix, mode, menuType, module,
     <div className={`${currentPrefix}-wb-rail-group`}>
       {getWorkbenchPrimaryNavs(module).map(renderNav)}
     </div>
-    {/* F.2：指标库独立项目只有指标入口，不显示类型设置/规则检查等次级导航 */}
-    {module === 'metrics' ? null : <div className={`${currentPrefix}-wb-rail-group ${currentPrefix}-wb-rail-secondary`}>
+    {/* F.2：指标库独立项目只有指标入口，不显示类型设置/规则检查等次级导航；
+        H.1：画图/业务独立项目同理（次级导航都切到数据侧工作区） */}
+    {canNavigateToDataAsset(module) ? <div className={`${currentPrefix}-wb-rail-group ${currentPrefix}-wb-rail-secondary`}>
       {getWorkbenchSecondaryNavs().map(renderNav)}
       <button
         key={WORKBENCH_RESERVED_EXTENSION.id}
@@ -1264,7 +1276,7 @@ export const WorkbenchRail = React.memo(({currentPrefix, mode, menuType, module,
         <Icon type={WORKBENCH_RESERVED_EXTENSION.icon}/>
         <span><FormatMessage id={`workbench.domain.${WORKBENCH_RESERVED_EXTENSION.id}`}/></span>
       </button>
-    </div>}
+    </div> : null}
   </nav>;
 });
 
