@@ -28,6 +28,8 @@ const {loadEsModule, loadMetricApi} = require('./metrics/loader.cjs');
 
 // ---- Task H.2 依赖边界白名单（画图/业务 ⟷ 数据/指标）：'来源文件 -> 目标文件': 原因 ----
 // 只列确实无法廉价切断、或属于共享能力的直接 import；新增条目必须写明原因（失效条目由测试强制删除）。
+// 宿主唯一性检查先剔除白名单边再判定，登记过的边不会让来源文件算作“同时引用两侧”。
+// 画图侧 lib 文件只作来源、不作目标的不对称见下方 isDrawingSideTarget 注释（裁定 R-H2-1）。
 // 当前为空：src/app/drawing/platform/DocumentEditor.js -> src/app/ai/integration/{aiRuntime,DrawingAiPanel} 是
 // 共享 AI 能力，src/app/ai/** 不在禁止集合内，无需列入；别名 components/style 是共享 UI/样式，同样允许。
 const DRAWING_DATA_BOUNDARY_ALLOW = {
@@ -405,14 +407,31 @@ const DRAWING_SIDE_DIRS = ['src/app/drawing', 'src/app/business'];
 const DRAWING_SIDE_FILES = ['src/lib/drawing_platform.js', 'src/lib/businessStorage.js'];
 const isDataSideTarget = under(['src/app/container', 'src/app/workbench', 'src/app/metrics',
   'src/lib/metrics', 'src/lib/metadata']);
+// 已接受的不对称（裁定 R-H2-1）：DRAWING_SIDE_FILES（src/lib/drawing_platform.js、src/lib/businessStorage.js）只作为
+// 画图侧“来源”受正向规则约束，不算画图侧“目标”——反向规则与宿主唯一性检查都只把 src/app/drawing|business/** 当目标。
+// 因此 src/app/workbench/WorkbenchShell.js -> src/lib/drawing_platform.js（assetOccurrences/makeAssetRef）与
+// src/lib/contextMenuUtil.js -> src/lib/drawing_platform.js 不被拦截，属于记录在案的解耦残留。
 const isDrawingSideTarget = under(DRAWING_SIDE_DIRS);
-const boundaryViolations = (sources, isForbidden) => {
+const isAllowedEdge = (allow, from, target) => Boolean(allow[`${from} -> ${target}`]);
+// 依赖图：{仓库相对路径: [import 目标]}；下面的判定函数都是纯函数，既跑真实 src，也跑合成夹具。
+const importGraph = files => files.reduce((graph, file) => {
+  graph[rel(file)] = importsOf(file);
+  return graph;
+}, {});
+const crossEdges = (graph, isForbidden) => {
   const found = [];
-  sources.forEach((file) => {
-    importsOf(file).filter(isForbidden).forEach(t => found.push(`${rel(file)} -> ${t}`));
+  Object.keys(graph).forEach((from) => {
+    graph[from].filter(isForbidden).forEach(t => found.push(`${from} -> ${t}`));
   });
   return found;
 };
+const unlistedEdges = (graph, isForbidden, allow) => crossEdges(graph, isForbidden)
+  .filter(edge => !allow[edge]);
+// 宿主唯一性：先剔除白名单边，再看文件是否仍同时引用两侧（被白名单承认的边不让来源文件算作“引用两侧”）
+const filesImportingBothSides = (graph, allow) => Object.keys(graph).filter((from) => {
+  const targets = graph[from].filter(t => !isAllowedEdge(allow, from, t));
+  return targets.some(isDrawingSideTarget) && targets.some(isDataSideTarget);
+});
 const drawingSideSources = () => DRAWING_SIDE_DIRS.map(dir => walk(path.join(ROOT, dir)))
   .reduce((all, files) => all.concat(files), [])
   .concat(DRAWING_SIDE_FILES.map(file => path.join(ROOT, file)));
@@ -429,35 +448,55 @@ test('H.2 扫描器自检：别名解析、画图/业务源文件存在、宿主
   assert.ok(host.some(isDataSideTarget), '宿主引用数据/指标');
 });
 
+test('H.2 白名单机制端到端（合成夹具）：被列入的边同时通过正向检查与宿主唯一性检查，未列入的边仍报出', () => {
+  const graph = {
+    'src/app/drawing/platform/GraphEditor.js': ['src/app/drawing/platform/common.js',
+      'src/app/container/checkrule/index.js'],
+    'src/app/business/BusinessWorkbench.js': ['src/app/business/ProcessCanvas.js', 'src/lib/metadata/format.js'],
+    'src/app/workbench/Probe.js': ['src/app/workbench/navigation.js', 'src/app/drawing/DrawingWorkbench.js'],
+    'src/app/main/index.js': ['src/app/drawing/DrawingWorkbench.js', 'src/app/metrics/MetricsWorkbench.js'],
+  };
+  const allow = {
+    'src/app/drawing/platform/GraphEditor.js -> src/app/container/checkrule/index.js': '夹具：已登记的边',
+    'src/app/workbench/Probe.js -> src/app/drawing/DrawingWorkbench.js': '夹具：已登记的反向边',
+  };
+  const forward = {};
+  ['src/app/drawing/platform/GraphEditor.js', 'src/app/business/BusinessWorkbench.js']
+    .forEach((file) => { forward[file] = graph[file]; });
+  assert.deepEqual(unlistedEdges(forward, isDataSideTarget, allow),
+    ['src/app/business/BusinessWorkbench.js -> src/lib/metadata/format.js']);
+  assert.deepEqual(unlistedEdges({'src/app/workbench/Probe.js': graph['src/app/workbench/Probe.js']},
+    isDrawingSideTarget, allow), []);
+  assert.deepEqual(filesImportingBothSides(graph, allow),
+    ['src/app/business/BusinessWorkbench.js', 'src/app/main/index.js']);
+  // 对照：不给白名单时，登记过的两个来源文件都会被宿主唯一性检查报出
+  assert.deepEqual(filesImportingBothSides(graph, {}), Object.keys(graph));
+});
+
 test('H.2 白名单条目仍真实存在（失效条目须删除）', () => {
-  const actual = boundaryViolations(drawingSideSources(), isDataSideTarget)
-    .concat(boundaryViolations(dataSideSources(), isDrawingSideTarget));
+  const actual = crossEdges(importGraph(drawingSideSources()), isDataSideTarget)
+    .concat(crossEdges(importGraph(dataSideSources()), isDrawingSideTarget));
   assert.deepEqual(Object.keys(DRAWING_DATA_BOUNDARY_ALLOW).filter(edge => actual.indexOf(edge) < 0), []);
   Object.keys(DRAWING_DATA_BOUNDARY_ALLOW).forEach(edge =>
     assert.ok(String(DRAWING_DATA_BOUNDARY_ALLOW[edge]).trim(), `${edge} 缺原因`));
 });
 
 test('H.2 画图/业务（含 drawing_platform / businessStorage）不引用 container/workbench/metrics 与 lib/metrics、lib/metadata', () => {
-  const violations = boundaryViolations(drawingSideSources(), isDataSideTarget)
-    .filter(edge => !DRAWING_DATA_BOUNDARY_ALLOW[edge]);
-  assert.deepEqual(violations, []);
+  assert.deepEqual(unlistedEdges(importGraph(drawingSideSources()), isDataSideTarget,
+    DRAWING_DATA_BOUNDARY_ALLOW), []);
 });
 
 test('H.2 反向：container/workbench/metrics 不引用 src/app/drawing/**、src/app/business/**', () => {
-  const violations = boundaryViolations(dataSideSources(), isDrawingSideTarget)
-    .filter(edge => !DRAWING_DATA_BOUNDARY_ALLOW[edge]);
-  assert.deepEqual(violations, []);
+  assert.deepEqual(unlistedEdges(importGraph(dataSideSources()), isDrawingSideTarget,
+    DRAWING_DATA_BOUNDARY_ALLOW), []);
 });
 
-test('H.2 src/** 中只有宿主 src/app/main/index.js 同时引用画图/业务与数据/指标两侧', () => {
-  const both = walk(path.join(ROOT, 'src')).filter((file) => {
-    const targets = importsOf(file);
-    return targets.some(isDrawingSideTarget) && targets.some(isDataSideTarget);
-  }).map(rel);
-  assert.deepEqual(both, ['src/app/main/index.js']);
+test('H.2 src/** 中只有宿主 src/app/main/index.js 同时引用画图/业务与数据/指标两侧（白名单边不计）', () => {
+  assert.deepEqual(filesImportingBothSides(importGraph(walk(path.join(ROOT, 'src'))), DRAWING_DATA_BOUNDARY_ALLOW),
+    ['src/app/main/index.js']);
 });
 
-// ---- 5)旧数据项目的 profile.metricPlatform 经数据侧写操作不变 ----
+// ---- 5) 旧数据项目的 profile.metricPlatform 经数据侧写操作不变 ----
 let sequence = 0;
 const testMath = Object.create(Math);
 testMath.uuid = () => `generated-${++sequence}`;
