@@ -11,7 +11,7 @@ import {
   getWorkbenchSecondaryNavs,
   isWorkbenchNavDisabled,
   isDataWorkbenchModule,
-  canNavigateToDataAsset,
+  showsModelSecondaryNav,
   isMetricsLibraryCommandBlocked,
   isPlatformProjectCommandBlocked,
   WB_SIDEBAR_MIN,
@@ -411,13 +411,17 @@ export const WorkbenchTopbar = React.memo(({currentPrefix, mode, isChildWindow, 
     if (metricsLibrary) {
       return saveAsRefresh();
     }
-    // H.1：画图/业务独立项目同样只保留另存为与刷新
-    if (platformProject) {
-      return saveAsRefresh();
-    }
     const aiEntry = onOpenAiAssistant ? [{
       key: 'aiAssistant', name: FormatMessage.string({id: 'toolbar.aiAssistant'}),
     }] : [];
+    // H.1：画图/业务独立项目：另存为、刷新、设置（只含系统参数）与操作历史（备份恢复）；
+    // 没有 AI（面板挂在属性栏）与数据库/工具折叠组
+    if (platformProject) {
+      return readOnly ? [] : saveAsRefresh().concat([
+        {key: 'configMenu', name: FormatMessage.string({id: 'toolbar.setting'})},
+        {key: 'history', name: FormatMessage.string({id: 'toolbar.history'})},
+      ]);
+    }
     if (readOnly) {
       return aiEntry;
     }
@@ -1263,7 +1267,7 @@ export const WorkbenchRail = React.memo(({currentPrefix, mode, menuType, module,
     </div>
     {/* F.2：指标库独立项目只有指标入口，不显示类型设置/规则检查等次级导航；
         H.1：画图/业务独立项目同理（次级导航都切到数据侧工作区） */}
-    {canNavigateToDataAsset(module) ? <div className={`${currentPrefix}-wb-rail-group ${currentPrefix}-wb-rail-secondary`}>
+    {showsModelSecondaryNav(module) ? <div className={`${currentPrefix}-wb-rail-group ${currentPrefix}-wb-rail-secondary`}>
       {getWorkbenchSecondaryNavs().map(renderNav)}
       <button
         key={WORKBENCH_RESERVED_EXTENSION.id}

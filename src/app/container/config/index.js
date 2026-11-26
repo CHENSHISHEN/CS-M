@@ -17,11 +17,12 @@ const Components = {
   //DbConnect,
 };
 export default React.memo(({prefix, dataSource, dataChange, updateDataSource,
-                             config, getDataSource, active = ''}) => {
-  const configTab = ['EntityInit', 'FieldConfig', 'SystemParameter', 'DictSQLTemplate']
+                             config, getDataSource, active = '', tabs}) => {
+  // H.1：画图/业务项目只显示系统参数页签（tabs 由宿主按项目类型给出），缺省显示全部
+  const configTab = tabs || ['EntityInit', 'FieldConfig', 'SystemParameter', 'DictSQLTemplate']
   const currentPrefix = getPrefix(prefix);
   return <SimpleTab
-      defaultActive={active.split('.')[0] || 'EntityInit'}
+      defaultActive={active.split('.')[0] || configTab[0]}
     options={configTab
       .map((d) => {
         const Com = Components[d] || '';

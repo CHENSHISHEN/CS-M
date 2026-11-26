@@ -117,7 +117,9 @@ import {
   isDataWorkbenchModule,
   isMetricsLibraryCommandBlocked,
   isPlatformProjectCommandBlocked,
-  canNavigateToDataAsset,
+  platformNavigationHint,
+  configTabsForProject,
+  hiddenDataModelCollections,
   workbenchInspectorHidden,
   workbenchSidebarHidden,
 } from '../workbench/navigation';
@@ -411,6 +413,12 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
       _onMenuClick('home-cover', 'home', null, 'fa-home');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // H.1：画图/业务项目文件里若留有旧版写入的数据模型内容，打开时提示一次（内容原样保留、不显示）
+  useEffect(() => {
+    if (hiddenDataModelCollections(restProps?.dataSource).length > 0) {
+      Message.warring({title: FormatMessage.string({id: 'platformV3.hiddenDataModelContent'}), time: 6000});
+    }
   }, []);
   useEffect(() => {if (drawingPersistence.available && !projectInfoRef.current) drawingPersistence.open('', dataSourceRef.current).catch(err => Message.error({title: err.message}));}, []);
   useEffect(() => {drawingPersistence.setCloseGuard(() => validateNeedSave(dataSourceRef.current));return () => drawingPersistence.setCloseGuard(null);}, []);
@@ -1906,8 +1914,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   const _openModal = (name, active) => {
     // F.2：设置/数据库等弹窗都面向数据项目（会写 profile/dbConn），指标库独立项目不打开
     if (isMetricsLibrary(dataSourceRef.current)) return;
-    // H.1：画图/业务独立项目同样不打开数据侧弹窗（设置/数据库连接等会写 profile/dbConn）
-    if (isPlatformProject) return;
+    // H.1：画图/业务独立项目只打开设置（限定系统参数页签），数据库连接等数据侧弹窗不打开
+    if (isPlatformProject && name !== 'config') return;
     let modal = null;
     let Com = '';
     let title = '';
@@ -2051,6 +2059,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     };
     modal = openModal(<Com
       active={active}
+      tabs={name === 'config' ? configTabsForProject(dataSourceRef.current?.module) : null}
       config={config}
       lang={config.lang}
       dataChange={dataChange}
@@ -2102,13 +2111,14 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     }
   };
   const navigatePlatform = request => {
-    if (request.module === 'drawing') {setDrawingSession({view: 'documents', active: request.id, locate: request.cellId ? {id: request.cellId, nonce: Date.now()} : null});setPlatformReturn(menuType);setMenuType('7');return;}
-    if (request.module === 'business') {setPlatformReturn(menuType);setPlatformRequest({...request, nonce: Date.now()});setMenuType('8');return;}
-    // H.1：数据资产只在数据建模项目里可跳转；画图/业务项目给出可读提示，不切换工作区
-    if (!canNavigateToDataAsset(dataSourceRef.current?.module)) {
-      Message.warring({title: FormatMessage.string({id: 'platformV3.dataAssetInDataProject'})});
+    // H.1：画图/业务项目只保留各自工作区：跨到其他模块（数据资产、画图↔业务）给出可读提示，不切换
+    const hint = platformNavigationHint(dataSourceRef.current?.module, request.module);
+    if (hint) {
+      Message.warring({title: FormatMessage.string({id: hint})});
       return;
     }
+    if (request.module === 'drawing') {setDrawingSession({view: 'documents', active: request.id, locate: request.cellId ? {id: request.cellId, nonce: Date.now()} : null});setPlatformReturn(menuType);setMenuType('7');return;}
+    if (request.module === 'business') {setPlatformReturn(menuType);setPlatformRequest({...request, nonce: Date.now()});setMenuType('8');return;}
     const key = request.collection || 'diagrams';
     const asset = (getPlatformSource()[key === 'diagramRefs' ? 'diagrams' : key] || []).find(d => d.id === request.id);
     if (!asset) return;
@@ -2282,7 +2292,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   const iconClick = (e, key) => {
     // F.2：指标库独立项目只接受保存/另存为/刷新/主题，其余命令会把数据项目结构写进指标库
     if (isMetricsLibraryCommandBlocked(dataSourceRef.current?.module, key)) return;
-    // H.1：画图/业务独立项目同样只接受保存/另存为/刷新/主题，避免把数据模型集合写进画图/业务文件
+    // H.1：画图/业务独立项目只接受保存/另存为/刷新/主题/操作历史，避免把数据模型集合写进画图/业务文件
     if (isPlatformProjectCommandBlocked(dataSourceRef.current?.module, key)) return;
     switch (key) {
       case 'save': saveProject();break;

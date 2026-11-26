@@ -191,10 +191,11 @@ export const METRICS_LIBRARY_COMMANDS = ['save', 'saveAs', 'refresh', 'theme'];
 export const isMetricsLibraryCommandBlocked = (module, key) =>
   module === 'metrics' && METRICS_LIBRARY_COMMANDS.indexOf(key) < 0;
 
-// H.1：画图/业务独立项目的顶栏命令白名单与指标库一致（保存、另存为、刷新、主题）。
-// 导入/导出/数据库/工具/设置/AI/历史/新建对象等都面向数据项目，会把数据模型集合或配置写进
+// H.1：画图/业务独立项目的顶栏命令白名单：保存、另存为、刷新、主题，外加设置（只显示系统参数页签，
+// 承载语言/自动保存等应用级选项）与操作历史（备份恢复，是画图/业务文件唯一的回滚入口）。
+// 导入/导出/数据库/工具/AI/新建对象等都面向数据项目，会把数据模型集合或配置写进
 // 画图/业务文件，一律屏蔽；画图自身的导入导出在画图工作区内部，不经顶栏，不受影响
-export const PLATFORM_PROJECT_COMMANDS = ['save', 'saveAs', 'refresh', 'theme'];
+export const PLATFORM_PROJECT_COMMANDS = ['save', 'saveAs', 'refresh', 'theme', 'configMenu', 'history'];
 export const isPlatformProjectCommandBlocked = (module, key) =>
   !isDataWorkbenchModule(module) && PLATFORM_PROJECT_COMMANDS.indexOf(key) < 0;
 
@@ -202,6 +203,37 @@ export const isPlatformProjectCommandBlocked = (module, key) =>
 // 画图/业务/指标库项目遇到数据资产引用只给提示，不切换工作区。
 // 其他未知 module 与 getWorkbenchPrimaryNavs 一致按数据工作台处理（可跳转）
 export const canNavigateToDataAsset = module => isDataWorkbenchModule(module) && module !== 'metrics';
+
+// H.1 修复：跨模块引用跳转的提示判定（纯函数）。返回 null 表示照常跳转，否则返回提示文案 id：
+// 画图项目里的业务引用、业务项目里的画图引用、画图/业务/指标库项目里的数据资产引用都只提示不切换。
+// 数据项目（含 module 缺失）行为不变
+export const platformNavigationHint = (projectModule, targetModule) => {
+  if (targetModule === 'drawing') {
+    return projectModule === 'business' ? 'platformV3.drawingAssetInDrawingProject' : null;
+  }
+  if (targetModule === 'business') {
+    return projectModule === 'drawing' ? 'platformV3.businessAssetInBusinessProject' : null;
+  }
+  return canNavigateToDataAsset(projectModule) ? null : 'platformV3.dataAssetInDataProject';
+};
+
+// 左轨次级导航（类型设置/规则检查/扩展）只属于数据建模项目
+export const showsModelSecondaryNav = module => isDataWorkbenchModule(module) && module !== 'metrics';
+
+// H.1 修复：画图/业务项目的设置弹窗只显示系统参数页签（语言、自动保存等）；
+// 其他项目返回 null 表示不限定（Config 显示全部页签）
+export const configTabsForProject = module => (isDataWorkbenchModule(module) ? null : ['SystemParameter']);
+
+// H.1 修复：旧版画图/业务项目曾有模型导航，文件里可能留有数据模型内容。现在这些内容不显示，
+// 打开时据此提示一次；只读判定，不改数据。新建项目合并了空模板（集合为空数组），不提示
+export const HIDDEN_DATA_MODEL_COLLECTIONS = [
+  'entities', 'logicEntities', 'conceptEntities', 'diagrams', 'views',
+];
+export const hiddenDataModelCollections = dataSource => (
+  dataSource && !isDataWorkbenchModule(dataSource.module)
+    ? HIDDEN_DATA_MODEL_COLLECTIONS
+      .filter(k => Array.isArray(dataSource[k]) && dataSource[k].length > 0)
+    : []);
 
 export const getWorkbenchPrimaryNavs = (module) => {
   if (module === 'metrics') return METRICS_LIBRARY_PRIMARY_NAVS();
