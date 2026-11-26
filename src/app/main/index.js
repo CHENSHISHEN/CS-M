@@ -119,7 +119,7 @@ import {
   isPlatformProjectCommandBlocked,
   platformNavigationHint,
   configTabsForProject,
-  hiddenDataModelCollections,
+  hiddenForeignCollections,
   workbenchInspectorHidden,
   workbenchSidebarHidden,
 } from '../workbench/navigation';
@@ -414,10 +414,11 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // H.1：画图/业务项目文件里若留有旧版写入的数据模型内容，打开时提示一次（内容原样保留、不显示）
+  // H.1 / R-H-F1：画图/业务项目文件里若留有旧版写入的其他工作区内容（数据模型、画图或业务集合），
+  // 打开时提示一次（内容原样保留、不显示）
   useEffect(() => {
-    if (hiddenDataModelCollections(restProps?.dataSource).length > 0) {
-      Message.warring({title: FormatMessage.string({id: 'platformV3.hiddenDataModelContent'}), time: 6000});
+    if (hiddenForeignCollections(restProps?.dataSource).length > 0) {
+      Message.warring({title: FormatMessage.string({id: 'platformV3.hiddenForeignContent'}), time: 6000});
     }
   }, []);
   useEffect(() => {if (drawingPersistence.available && !projectInfoRef.current) drawingPersistence.open('', dataSourceRef.current).catch(err => Message.error({title: err.message}));}, []);
@@ -1977,8 +1978,11 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
               },
             ];
             needUpdates.forEach(({key, langName}) => {
+              // 很旧的文件（含画图/业务项目）可能缺该配置：跳过，不崩溃也不补写空数组
+              const fields = _.get(tempDataSource, key);
+              if (!Array.isArray(fields)) return;
               tempDataSource = _.set(tempDataSource, key,
-                  _.get(tempDataSource, key).map((f) => {
+                  fields.map((f) => {
                     return {
                       ...f,
                       defName: FormatMessage.string({id: `projectTemplate.${langName}.${f.defKey}`})

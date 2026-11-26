@@ -9,7 +9,10 @@
 //  4) getWorkbenchPrimaryNavs('data') 不含 metrics；指标库导航不变；
 //  4b) Task G.2：数据左轨顺序 模型/总览/标准/质量/交付/数据库/版本，“质量”=规则检查（menuType 5）；
 //  4c) Task H.1（决定 P4）：画图项目只有画图入口、业务项目只有业务入口；canNavigateToDataAsset 门控
-//      数据资产跳转（画图/业务/指标库只提示）；画图/业务项目不挂模型资源树/属性栏，顶栏只留保存/另存为/刷新/主题；
+//      数据资产跳转（画图/业务/指标库只提示）；画图/业务项目不挂模型资源树/属性栏，顶栏只留保存/另存为/刷新/主题
+//      + 设置（仅系统参数页签）+ 操作历史；
+//  4d) R-H-F1：画图/业务项目打开时若含其他工作区旧内容（hiddenForeignCollections）提示一次；状态条不显示实体/关系图计数；
+//      业务空状态不再指向模板中心；切换语言对缺 entityInitFields 的旧文件安全；
 //  4e) Task H.2：画图/业务（src/app/drawing、src/app/business、src/lib/drawing_platform.js、src/lib/businessStorage.js）
 //      不 import container/workbench/metrics 与 src/lib/metrics、src/lib/metadata；反向 container/workbench/metrics
 //      不 import 画图/业务目录；src/** 中只有宿主同时引用两侧；白名单在文件顶部，每条带原因；
@@ -342,26 +345,87 @@ test('configTabsForProject：画图/业务项目设置只显示系统参数页�
     'Config 支持 tabs 限定，缺省仍是全部页签');
   assert.ok(config.includes("defaultActive={active.split('.')[0] || configTab[0]}"));
 });
-test('hiddenDataModelCollections：只对画图/业务项目列出非空的数据模型集合，不改数据', () => {
-  const fn = navigation.hiddenDataModelCollections;
+test('hiddenForeignCollections：画图项目列出非空的数据模型集合与 business.*，不改数据', () => {
+  const fn = navigation.hiddenForeignCollections;
   const legacy = Object.freeze({module: 'drawing', entities: [{id: 'e'}], logicEntities: [], diagrams: [{id: 'd'}],
-    views: [], drawings: [{id: 'x'}]});
-  assert.deepEqual(fn(legacy), ['entities', 'diagrams']);
-  assert.deepEqual(fn({module: 'business', conceptEntities: [{id: 'c'}], views: [{id: 'v'}]}),
-    ['conceptEntities', 'views']);
-  // 新建的画图/业务项目合并了空模板：集合存在但为空，不提示
-  assert.deepEqual(fn({module: 'drawing', entities: [], logicEntities: [], diagrams: [], views: [], drawings: []}), []);
-  assert.deepEqual(fn({module: 'business'}), []);
-  [{entities: [{id: 'e'}]}, {module: 'data', entities: [{id: 'e'}]}, {module: 'metrics', entities: [{id: 'e'}]}, null]
-    .forEach(source => assert.deepEqual(fn(source), [], JSON.stringify(source)));
+    views: [], drawings: [{id: 'x'}],
+    business: Object.freeze({processes: [{id: 'p'}], businessObjects: [], rules: [{id: 'r'}], roles: []})});
+  const snapshot = JSON.stringify(legacy);
+  assert.deepEqual(fn(legacy), ['entities', 'diagrams', 'business.processes', 'business.rules']);
+  assert.equal(JSON.stringify(legacy), snapshot, '只读判定');
+  assert.deepEqual(fn({module: 'drawing', business: {roles: [{id: 'r'}]}}), ['business.roles']);
+  assert.deepEqual(fn({module: 'drawing', business: {businessObjects: [{id: 'o'}]}}), ['business.businessObjects']);
+  // 新建画图项目：只有 drawings: []；合并空模板后数据集合为空数组；Electron 持久化可能补 drawings: []
+  assert.deepEqual(fn({module: 'drawing', drawings: []}), []);
+  assert.deepEqual(fn({module: 'drawing', entities: [], logicEntities: [], conceptEntities: [], diagrams: [], views: [],
+    drawings: [], business: {processes: [], businessObjects: [], rules: [], roles: []}}), []);
+  assert.deepEqual(fn({module: 'drawing', business: {}}), []);
+  assert.deepEqual(fn({module: 'drawing'}), []);
 });
-test('宿主：打开画图/业务项目时若含数据模型内容提示一次（挂载时一次性 effect，不写数据）', () => {
+test('hiddenForeignCollections：业务项目列出非空的数据模型集合与 drawings，自身 business.* 不算', () => {
+  const fn = navigation.hiddenForeignCollections;
+  assert.deepEqual(fn({module: 'business', conceptEntities: [{id: 'c'}], views: [{id: 'v'}],
+    business: {processes: [{id: 'p'}]}}), ['conceptEntities', 'views']);
+  assert.deepEqual(fn({module: 'business', drawings: [{id: 'x'}], business: {roles: [{id: 'r'}]}}), ['drawings']);
+  assert.deepEqual(fn({module: 'business', entities: [{id: 'e'}], drawings: [{id: 'x'}]}), ['entities', 'drawings']);
+  // 新建业务项目：business = createDefaultBusinessModel()（内置样例，非空），合并空模板、持久化补 drawings: []，不提示
+  const {createDefaultBusinessModel} = loadEsModule(path.join(ROOT, 'src/lib/businessStorage.js')).exports;
+  const empty = JSON.parse(read('src/lib/template/empty.json'));
+  assert.deepEqual(fn({...empty, module: 'business', drawings: [], business: createDefaultBusinessModel()}), []);
+  assert.deepEqual(fn({module: 'business'}), []);
+});
+test('hiddenForeignCollections：数据/指标库/缺失 module 的项目一律不提示', () => {
+  const fn = navigation.hiddenForeignCollections;
+  const full = {entities: [{id: 'e'}], drawings: [{id: 'x'}], business: {processes: [{id: 'p'}]}};
+  [{...full}, {...full, module: 'data'}, {...full, module: 'metrics'}, null, undefined]
+    .forEach(source => assert.deepEqual(fn(source), [], JSON.stringify(source)));
+  assert.equal(navigation.hiddenDataModelCollections, undefined, '旧名已改为 hiddenForeignCollections');
+  // 空模板本身（新建画图项目合并后）不触发
+  const empty = JSON.parse(read('src/lib/template/empty.json'));
+  assert.deepEqual(fn({...empty, module: 'drawing', drawings: []}), []);
+});
+test('宿主：打开画图/业务项目时若含其他工作区内容提示一次（挂载时一次性 effect，不写数据）', () => {
   const host = read('src/app/main/index.js');
-  const at = host.indexOf('if (hiddenDataModelCollections(restProps?.dataSource).length > 0) {');
-  assert.ok(at > 0, '缺残留数据模型提示');
+  const at = host.indexOf('if (hiddenForeignCollections(restProps?.dataSource).length > 0) {');
+  assert.ok(at > 0, '缺跨工作区残留内容提示');
   const effect = host.slice(host.lastIndexOf('useEffect(() => {', at), host.indexOf('}, []);', at) + 7);
-  assert.ok(effect.includes("FormatMessage.string({id: 'platformV3.hiddenDataModelContent'})"));
+  assert.ok(effect.includes("FormatMessage.string({id: 'platformV3.hiddenForeignContent'})"));
   assert.ok(!/update|save|setMenuType/.test(effect), effect);
+  assert.ok(!host.includes('hiddenDataModelContent'), '旧文案 key 不再使用');
+});
+test('跨工作区提示文案：通用说法，zh/en 都有，旧的“数据模型内容”文案已移除', () => {
+  const zh = read('src/lang/zh.js');
+  const en = read('src/lang/en.js');
+  assert.ok(zh.includes('"hiddenForeignContent": "此文件包含其他工作区的内容，已原样保留但在此项目中不显示。"'));
+  assert.ok(/"hiddenForeignContent": "This file contains content from other workspaces\. It is kept unchanged but is not shown in this project\."/.test(en));
+  assert.ok(!zh.includes('hiddenDataModelContent') && !en.includes('hiddenDataModelContent'));
+});
+test('业务空状态提示不再指向已移除的画图平台模板中心；templatesForProject 的 business 分支注明暂未使用', () => {
+  const biz = read('src/app/business/BusinessWorkbench.js');
+  assert.ok(!biz.includes('模板中心'), '业务空状态不提模板中心');
+  assert.ok(biz.includes("<div className='empty-editor-tip'>请从左侧新建业务流程、对象、规则。</div>"));
+  const lib = read('src/lib/drawing_platform.js');
+  const at = lib.indexOf('export const templatesForProject');
+  assert.ok(/业务分支当前未使用/.test(lib.slice(lib.lastIndexOf('\n\n', at), at)), '缺业务分支未使用的说明');
+});
+test('切换语言：旧文件缺 profile.default.entityInitFields 时不崩溃、不补写', () => {
+  const host = read('src/app/main/index.js');
+  const at = host.indexOf("key: 'profile.default.entityInitFields',");
+  assert.ok(at > 0);
+  const block = host.slice(at, host.indexOf('const userData = _.pick(tempData, filterData);', at));
+  assert.ok(!block.includes('_.get(tempDataSource, key).map('), '不得对可能缺失的字段直接 .map');
+  assert.ok(/const fields = _\.get\(tempDataSource, key\);\s*if \(!Array\.isArray\(fields\)\) return;/.test(block), block);
+});
+test('showsModelStatusCounts：状态条的实体/关系图计数只在数据侧项目显示', () => {
+  ['drawing', 'business'].forEach(module => assert.equal(navigation.showsModelStatusCounts(module), false, module));
+  [undefined, 'data', 'metrics'].forEach(module =>
+    assert.equal(navigation.showsModelStatusCounts(module), true, String(module)));
+  const shell = read('src/app/workbench/WorkbenchShell.js');
+  const bar = shell.slice(shell.indexOf('export const WorkbenchStatusbar'), shell.indexOf('export const confirmBackProjects'));
+  assert.ok(bar.includes('const showCounts = showsModelStatusCounts(dataSource?.module);'));
+  const gated = bar.slice(bar.indexOf('{showCounts && <>'), bar.indexOf('</>}'));
+  assert.ok(gated.includes('statusEntityCount') && gated.includes('statusDiagramCount'), '两项计数都在 showCounts 门控内');
+  assert.equal(bar.split('statusEntityCount').length - 1, 1, '门控外没有其他计数');
 });
 const drawingPlatform = loadEsModule(path.join(ROOT, 'src/lib/drawing_platform.js')).exports;
 test('templatesForProject：画图项目只给画图模板，业务项目只给业务模板，其他项目全部模板', () => {
@@ -380,7 +444,7 @@ test('画图工作区的模板库/选择器/分类按钮都基于 templatesForPr
   assert.equal(uses, 2, '只剩 import 与 projectTemplates 定义两处直接引用');
   assert.ok(code.includes("['business','data'].filter(m=>projectTemplates.some(p=>p.module===m))"), '分类按钮按可用模板过滤');
 });
-test('新增文案 platformV3.* 跨模块提示与残留数据模型提示 zh/en 齐全', () => {
+test('新增文案 platformV3.* 跨模块提示与跨工作区残留内容提示 zh/en 齐全', () => {
   const lookup = (file) => {
     const code = read(file);
     const at = code.indexOf('"dataAssetInDataProject"');
@@ -393,7 +457,7 @@ test('新增文案 platformV3.* 跨模块提示与残留数据模型提示 zh/en
     return at > 0 ? code.slice(at, code.indexOf('\n', at)) : '';
   };
   [['businessAssetInBusinessProject', '业务建模项目'], ['drawingAssetInDrawingProject', '画图项目'],
-    ['hiddenDataModelContent', '已原样保留']].forEach(([key, zhText]) => {
+    ['hiddenForeignContent', '已原样保留']].forEach(([key, zhText]) => {
     assert.ok(leaf('src/lang/zh.js', key).includes(zhText), `zh ${key}`);
     const enLine = leaf('src/lang/en.js', key);
     assert.ok(/[A-Za-z]/.test(enLine) && !/[\u4e00-\u9fff]/.test(enLine), `en ${key}`);

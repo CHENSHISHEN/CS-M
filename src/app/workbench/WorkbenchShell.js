@@ -12,6 +12,7 @@ import {
   isWorkbenchNavDisabled,
   isDataWorkbenchModule,
   showsModelSecondaryNav,
+  showsModelStatusCounts,
   isMetricsLibraryCommandBlocked,
   isPlatformProjectCommandBlocked,
   WB_SIDEBAR_MIN,
@@ -1285,8 +1286,10 @@ export const WorkbenchRail = React.memo(({currentPrefix, mode, menuType, module,
 });
 
 // 底部状态条：项目、真实对象统计与未保存状态（数量取自当前模型数据，不可伪造）
+// R-H-F1：实体/关系图计数是数据侧信息，画图/业务项目不显示
 export const WorkbenchStatusbar = React.memo(({currentPrefix, mode, dataSource}) => {
   const readOnly = mode === READING;
+  const showCounts = showsModelStatusCounts(dataSource?.module);
   const entityCount = (dataSource?.entities || []).length;
   const diagramCount = (dataSource?.diagrams || []).length;
   const dirty = validateNeedSave(dataSource);
@@ -1295,12 +1298,14 @@ export const WorkbenchStatusbar = React.memo(({currentPrefix, mode, dataSource})
     <span className={`${currentPrefix}-wb-statusbar-project`} title={dataSource?.name}>
       {dataSource?.name}
     </span>
-    <span className={`${currentPrefix}-wb-statusbar-item`}>
-      {FormatMessage.string({id: 'workbench.statusEntityCount', data: {count: entityCount}})}
-    </span>
-    <span className={`${currentPrefix}-wb-statusbar-item`}>
-      {FormatMessage.string({id: 'workbench.statusDiagramCount', data: {count: diagramCount}})}
-    </span>
+    {showCounts && <>
+      <span className={`${currentPrefix}-wb-statusbar-item`}>
+        {FormatMessage.string({id: 'workbench.statusEntityCount', data: {count: entityCount}})}
+      </span>
+      <span className={`${currentPrefix}-wb-statusbar-item`}>
+        {FormatMessage.string({id: 'workbench.statusDiagramCount', data: {count: diagramCount}})}
+      </span>
+    </>}
     {dirty && <span className={`${currentPrefix}-wb-statusbar-item ${currentPrefix}-wb-statusbar-dirty`}>
       <FormatMessage id='workbench.statusUnsaved'/>
     </span>}

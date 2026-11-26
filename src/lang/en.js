@@ -177,7 +177,7 @@ export default {
         "dataAssetInDataProject": "This reference is in a data modeling project. Open that project to view it.",
         "businessAssetInBusinessProject": "This reference is in a business modeling project. Open that project to view it.",
         "drawingAssetInDrawingProject": "This reference is in a drawing project. Open that project to view it.",
-        "hiddenDataModelContent": "This file contains data model content. It is kept unchanged but is not shown in drawing or business projects.",
+        "hiddenForeignContent": "This file contains content from other workspaces. It is kept unchanged but is not shown in this project.",
         "outline": "Topic outline",
         "organizationOutline": "Organization outline",
         "newOrganization": "New organization",

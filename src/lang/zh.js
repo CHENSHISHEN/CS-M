@@ -177,7 +177,7 @@ export default {
         "dataAssetInDataProject": "该引用位于数据建模项目，请打开对应的数据建模项目查看",
         "businessAssetInBusinessProject": "该引用位于业务建模项目，请打开对应的业务建模项目查看",
         "drawingAssetInDrawingProject": "该引用位于画图项目，请打开对应的画图项目查看",
-        "hiddenDataModelContent": "此文件包含数据模型内容，已原样保留，但在画图/业务项目中不显示。",
+        "hiddenForeignContent": "此文件包含其他工作区的内容，已原样保留但在此项目中不显示。",
         "outline": "主题大纲",
         "organizationOutline": "组织层级",
         "newOrganization": "新组织",

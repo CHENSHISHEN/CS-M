@@ -224,16 +224,28 @@ export const showsModelSecondaryNav = module => isDataWorkbenchModule(module) &&
 // 其他项目返回 null 表示不限定（Config 显示全部页签）
 export const configTabsForProject = module => (isDataWorkbenchModule(module) ? null : ['SystemParameter']);
 
-// H.1 修复：旧版画图/业务项目曾有模型导航，文件里可能留有数据模型内容。现在这些内容不显示，
-// 打开时据此提示一次；只读判定，不改数据。新建项目合并了空模板（集合为空数组），不提示
+// H.1 修复 / R-H-F1：H.1 之前画图、业务两类项目都有数据模型、画图、业务三套导航，旧文件里可能留有
+// 其他工作区写入的内容。现在只显示本项目类型的工作区，其余内容原样保留、不显示，打开时据此提示一次；
+// 只读判定，不改数据。返回非空集合路径（如 'entities'、'business.processes'、'drawings'）。
+// 画图项目：数据模型集合 + business.*；业务项目：数据模型集合 + drawings；其他项目返回 []。
+// 新建项目合并了空模板（数据集合为空数组）、业务项目自带内置业务样例、持久化可能补 drawings: []，都不提示
 export const HIDDEN_DATA_MODEL_COLLECTIONS = [
   'entities', 'logicEntities', 'conceptEntities', 'diagrams', 'views',
 ];
-export const hiddenDataModelCollections = dataSource => (
-  dataSource && !isDataWorkbenchModule(dataSource.module)
-    ? HIDDEN_DATA_MODEL_COLLECTIONS
-      .filter(k => Array.isArray(dataSource[k]) && dataSource[k].length > 0)
-    : []);
+export const HIDDEN_BUSINESS_COLLECTIONS = ['processes', 'businessObjects', 'rules', 'roles'];
+const nonEmpty = value => Array.isArray(value) && value.length > 0;
+export const hiddenForeignCollections = (dataSource) => {
+  const module = dataSource && dataSource.module;
+  if (module !== 'drawing' && module !== 'business') return [];
+  const dataKeys = HIDDEN_DATA_MODEL_COLLECTIONS.filter(k => nonEmpty(dataSource[k]));
+  if (module === 'business') return nonEmpty(dataSource.drawings) ? [...dataKeys, 'drawings'] : dataKeys;
+  const business = dataSource.business || {};
+  return [...dataKeys, ...HIDDEN_BUSINESS_COLLECTIONS
+    .filter(k => nonEmpty(business[k])).map(k => `business.${k}`)];
+};
+
+// R-H-F1：底部状态条的实体/关系图计数属于数据侧信息，画图/业务项目不显示；数据项目与指标库不变
+export const showsModelStatusCounts = module => isDataWorkbenchModule(module);
 
 export const getWorkbenchPrimaryNavs = (module) => {
   if (module === 'metrics') return METRICS_LIBRARY_PRIMARY_NAVS();
