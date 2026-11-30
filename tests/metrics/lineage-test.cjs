@@ -901,40 +901,10 @@ test('U9 工作台接线：openRequest lineage 定位；导航无 M5 徽标；�
   assert(typeof lineagePages[0].props.onOpenBindings === 'function', '血缘页接线 onOpenBindings');
 });
 
-test('U10 模型页“查看血缘”改指血缘页（此前定位 bindings）；声明字段缺失不显示可打开', () => {
-  const PanelSynth = loadSynthReact('ModelMetricPanel.js').default;
-  const {source} = buildWorld();
-  const metricCalls = [];
-  const mount = synthetic.mountComponent(PanelSynth, {
-    collection: 'entities', objectId: 'entity-dws-aov',
-    dataSource: source, getDataSource: () => source,
-    updateDataSource: () => {}, readOnly: false,
-    onOpenMetric: req => metricCalls.push(req),
-  });
-  const lineageBtn = byTestId(mount.element, 'metrics-binding-open-lineage')[0];
-  lineageBtn.props.onClick();
-  eq(metricCalls[0].module, 'lineage', 'openMetric 目标=血缘页');
-  eq(metricCalls[0].revisionId != null, true, '携带具体版本');
-  // 声明字段缺失：面板声明行显示缺失标记（金额 v1 声明 field-order-id，删除之）
-  const broken = {...source,
-    entities: source.entities.map(e => (e.id === 'entity-trade-order'
-      ? {...e, fields: e.fields.filter(f => f.id !== 'field-order-id')} : e))};
-  const mount2 = synthetic.mountComponent(PanelSynth, {
-    collection: 'entities', objectId: 'entity-trade-order',
-    dataSource: broken, getDataSource: () => broken,
-    updateDataSource: () => {}, readOnly: false, onOpenMetric: () => {},
-  });
-  const declaredRows = byTestId(mount2.element, 'metrics-declared-row')
-    .filter(row => row.props['data-revision-id'] === 'mrev-paid-amount-1');
-  eq(declaredRows.length, 1, '声明行仍在（快照）');
-  const missingTag = collect(declaredRows[0],
-    el => el.props && el.props['data-testid'] === 'metrics-declared-field-missing');
-  eq(missingTag.length, 1, '缺失字段行显示失效标记');
-});
+// U10（模型编辑器“指标关联”面板的查看血缘入口）随决定 P2 移除该面板而删除（G.1）
 
-test('U11 main 接缝与 zh/en 语言键奇偶', () => {
-  const mainSource = fs.readFileSync(path.join(PROJECT_ROOT, 'src/app/main/index.js'), 'utf8');
-  assertIncludes(mainSource, "request.module !== 'lineage'", 'openMetricTarget 接受 lineage 目标');
+test('U11 zh/en 语言键奇偶', () => {
+  // 原 main 的 openMetricTarget 接缝断言随决定 P2 移除（数据项目不再有指标定位事件，G.1）
   // zh/en 血缘键奇偶
   const zhLin = lookup(zhLang, 'metrics.lineage');
   const enLin = lookup(enLang, 'metrics.lineage');

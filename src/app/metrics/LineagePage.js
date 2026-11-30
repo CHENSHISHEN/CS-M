@@ -1,8 +1,8 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {FormatMessage} from 'components';
 import {metricApi} from './commands';
-import {renderKindBadge, renderScopeBadge, renderStatusBadge} from './parts';
-import {renderBindingStateTag, renderRoleTag} from './ModelMetricPanel';
+import {renderKindBadge, renderScopeBadge, renderStatusBadge, renderBindingStateTag,
+  renderRoleTag} from './parts';
 
 // 指标平台 M5A：血缘与影响页（只读投影，不写项目）。
 // - 图数据全部来自真实存储：固定版本依赖 + ModelBinding（确认/建议/失效/历史）

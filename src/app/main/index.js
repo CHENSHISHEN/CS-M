@@ -1,4 +1,5 @@
 import React, {useState, useMemo, useEffect, useRef, useCallback} from 'react';
+import fs from 'fs';
 import _ from 'lodash/object';
 import moment from 'moment';
 import {
@@ -31,6 +32,11 @@ import StandardField from '../container/standardfield';
 import {StandardFieldLibraryContext} from '../../lib/context';
 import HeaderTool from './HeaderTool';
 import MessageHelp from './MessageHelp';
+import EmptyStateGuide from './EmptyStateGuide';
+import {
+  shouldShowEmptyStateGuide, shouldAutoOpenHomeCover, isProjectEmpty, ONBOARDING_ACTIONS,
+} from '../../lib/onboarding';
+import { CATALOG_MENU_KEYS } from '../../lib/model_catalog_menu';
 import ToggleCase from '../container/tools/togglecase';
 import CompareTable from '../container/tools/comparetable';
 import History from '../container/tools/operationshistory';
@@ -73,7 +79,7 @@ import {removeSave, Save} from '../../lib/event_tool';
 import './style/index.less';
 import {getPrefix} from '../../lib/prefixUtil';
 import {firstUp} from '../../lib/string';
-import {connectDB, getLogPath, selectWordFile, selectDir, showItemInFolder} from '../../lib/middle';
+import {connectDB, getLogPath, selectWordFile, selectDir, showItemInFolder, openFileOrDirPath, fileExists} from '../../lib/middle';
 import { imgAll } from '../../lib/generatefile/img';
 import {compareVersion} from '../../lib/update';
 import {notify} from '../../lib/subscribe';
@@ -109,19 +115,27 @@ import {
   writeWorkbenchInspectorWidth,
   clampWorkbenchInspectorWidth,
   isDataWorkbenchModule,
+  isMetricsLibraryCommandBlocked,
+  isPlatformProjectCommandBlocked,
+  platformNavigationHint,
+  configTabsForProject,
+  hiddenForeignCollections,
   workbenchInspectorHidden,
   workbenchSidebarHidden,
 } from '../workbench/navigation';
 import {filterTreeMenus} from '../workbench/treeFilter';
 import {inferDiagramLevel, physicalMetadataPatches, applyPhysicalMetadataPatch} from '../../lib/model_catalog';
+import {firstCreatedEntity} from '../../lib/model_forward_engineering';
 import EnterpriseHome from '../workbench/EnterpriseHome';
 import DatabaseWorkspace from '../workbench/DatabaseWorkspace';
 import ResourceOverview from '../workbench/ResourceOverview';
 import ForwardEngineering from '../workbench/ForwardEngineering';
 import DrawingWorkbench from '../drawing/DrawingWorkbench';
 import {drawingPersistence} from '../../lib/drawing_persistence';
+import {humanError} from '../drawing/platform/common';
 import BusinessWorkbench from '../business/BusinessWorkbench';
 import MetricsWorkbench from '../metrics/MetricsWorkbench';
+import {createMetricsLibraryRunner, isMetricsLibrary, modelOfObject} from '../metrics/modelLinks';
 
 const TabItem = Tab.TabItem;
 
@@ -163,9 +177,15 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   const cavRefArray = useRef([]);
   const headerToolRef = useRef(null);
   //const [menus, setMenus] = useState([]);
+  // F.2：指标库独立项目（module=metrics）整页渲染指标工作台（menuType 11），不挂模型资源树/属性栏
+  const isMetricsProject = isMetricsLibrary(restProps?.dataSource);
+  // H.1（决定 P4）：画图/业务独立项目只保留各自工作区，不挂模型资源树/编辑区/属性栏与数据侧弹窗
+  const isPlatformProject = !isDataWorkbenchModule(restProps?.dataSource?.module);
   const [menuType, setMenuType] = useState(() => (
     restProps?.dataSource?.module === 'drawing' ? '7' : (
-      restProps?.dataSource?.module === 'business' ? '8' : '1'
+      restProps?.dataSource?.module === 'business' ? '8' : (
+        restProps?.dataSource?.module === 'metrics' ? '11' : '1'
+      )
     )
   ));
   useEffect(() => {
@@ -173,6 +193,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
       setMenuType('7');
     } else if (restProps?.dataSource?.module === 'business') {
       setMenuType('8');
+    } else if (restProps?.dataSource?.module === 'metrics') {
+      setMenuType('11');
     }
   }, [restProps?.dataSource?.module]);
   // S3：经典布局已剥离，新工作台是唯一布局；不再读取本地布局偏好，
@@ -296,39 +318,42 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   const [homeAddRequest, setHomeAddRequest] = useState(null);
   const [drawingSession, setDrawingSession] = useState(null);
   const [businessSession, setBusinessSession] = useState(null);
-  // M2：指标平台（menuType 11）。首访后保活挂载（hidden 切换），未提交表单在
-  // 模块往返中不静默丢失；写入经 MetricsWorkbench 内部领域命令（一次一次 update）
+  // 指标工作台（menuType 11）只挂在指标库独立项目（决定 P2：数据项目不再有指标入口）；
+  // 写入经 MetricsWorkbench 内部领域命令（一次一次 update），关闭项目前经 metricsRef 脏守卫确认
   const metricsRef = useRef(null);
-  const [metricsKeepAlive, setMetricsKeepAlive] = useState(false);
-  // M4B：指标定位事件（模型编辑器“指标关联”→ 指标平台；只接指标目标）
-  const [metricsOpenRequest, setMetricsOpenRequest] = useState(null);
-  useEffect(() => {
-    if (menuType === '11') setMetricsKeepAlive(true);
-  }, [menuType]);
-  // M5B 首页指标入口（一次性意图，Home 发起）：项目打开成功进入 Main 后按项目
-  // 类型分流——数据项目（module=data 或旧项目无 module）直接切到指标工作台；
-  // 业务/画图项目不强改身份，给出明确说明并停留在默认模块。消费后回调清理，
-  // 取消/失败不进入 Main，不残留。
-  const metricsEntryRef = useRef(null);
-  const metricsEntry = restProps.metricsEntry;
-  const onMetricsEntryConsumed = restProps.onMetricsEntryConsumed;
-  useEffect(() => {
-    if (!metricsEntry || !metricsEntry.nonce) return;
-    if (metricsEntryRef.current === metricsEntry.nonce) return;
-    metricsEntryRef.current = metricsEntry.nonce;
-    const module = restProps?.dataSource?.module;
-    if (module === 'drawing' || module === 'business') {
-      Message.warring({title: FormatMessage.string({id: 'metrics.entry.wrongModule', data: {
-        module: FormatMessage.string({id: module === 'drawing'
-          ? 'home.filterDrawing' : 'home.filterBusiness'}),
-      }})});
-    } else {
-      setMetricsKeepAlive(true);
-      setMenuType('11');
-    }
-    onMetricsEntryConsumed && onMetricsEntryConsumed();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [metricsEntry && metricsEntry.nonce]);
+  // F.2 指标库独立项目：工作台命令总在最新项目（dataSourceRef.current）的模型视图上执行，
+  // 写回只合并 metricPlatform（mergeMetricsView），不闭包旧项目，避免覆盖同步刚写入的失效标记；
+  // 模型来源页的读文件/文件选择经 host 注入
+  const metricsUpdateRef = useRef(null);
+  metricsUpdateRef.current = restProps.update;
+  const metricsLibrary = useMemo(() => {
+    const getProject = () => dataSourceRef.current;
+    const updateProject = (next) => {
+      dataSourceRef.current = next;
+      metricsUpdateRef.current && metricsUpdateRef.current(next);
+    };
+    return {
+      getProject,
+      updateProject,
+      runner: createMetricsLibraryRunner({getProject, updateProject}),
+      host: {
+        pickSidecar: () => openFileOrDirPath([{
+          name: FormatMessage.string({id: 'metrics.links.fileFilter'}),
+          extensions: ['metadata.json'],
+        }], ['openFile'], {title: FormatMessage.string({id: 'metrics.links.pickTitle'})}),
+        readFile: file => fs.readFileSync(file, 'utf8'),
+        fileExists: file => fileExists(file),
+        now: () => moment().format('YYYY-M-D HH:mm:ss'),
+      },
+    };
+  }, []);
+  const metricsModelLinks = useMemo(() => (isMetricsProject ? {
+    project: restProps.dataSource,
+    getProject: metricsLibrary.getProject,
+    updateProject: metricsLibrary.updateProject,
+    projectPath: projectInfo,
+    host: metricsLibrary.host,
+  } : null), [isMetricsProject, restProps.dataSource, projectInfo, metricsLibrary]);
   const [platformRequest, setPlatformRequest] = useState(null);
   const [platformReturn, setPlatformReturn] = useState(null);
   const [ruleConfigOpen, openCheckRuleConfig] = useState(false);
@@ -379,13 +404,22 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     }
   }, [restProps.dataSource]);
   // DATA-WB-FEAT-001 阶段A：数据建模项目（module 非绘图/业务）默认打开企业级首页；
-  // 绘图/业务平台项目保持原初始工作区，不受影响
+  // 绘图/业务平台项目保持原初始工作区，不受影响。
+  // UX-02：空项目不自动打开封面，编辑区显示三步引导（Main 在项目加载完成后才挂载，此处即已加载数据源）
   useEffect(() => {
-    const module = restProps?.dataSource?.module;
-    if (module !== 'drawing' && module !== 'business' && tabsRef.current.length === 0) {
+    const dataSource = restProps?.dataSource;
+    if (shouldAutoOpenHomeCover({module: dataSource?.module, dataSource})
+      && tabsRef.current.length === 0) {
       _onMenuClick('home-cover', 'home', null, 'fa-home');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // H.1 / R-H-F1：画图/业务项目文件里若留有旧版写入的其他工作区内容（数据模型、画图或业务集合），
+  // 打开时提示一次（内容原样保留、不显示）
+  useEffect(() => {
+    if (hiddenForeignCollections(restProps?.dataSource).length > 0) {
+      Message.warring({title: FormatMessage.string({id: 'platformV3.hiddenForeignContent'}), time: 6000});
+    }
   }, []);
   useEffect(() => {if (drawingPersistence.available && !projectInfoRef.current) drawingPersistence.open('', dataSourceRef.current).catch(err => Message.error({title: err.message}));}, []);
   useEffect(() => {drawingPersistence.setCloseGuard(() => validateNeedSave(dataSourceRef.current));return () => drawingPersistence.setCloseGuard(null);}, []);
@@ -1007,16 +1041,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     });
   };
   const injectDataSource = (dataSource, modal) => {
-    // M4B 窄通知：先取导入前诊断数（update 后 dataSourceRef 尚未推进）
-    const diagBefore = (dataSourceRef.current?.profile?.metricPlatform?.importDiagnostics || []).length;
     restProps?.update({...dataSource});
     Message.success({title: FormatMessage.string({id: 'optSuccess'})});
-    const diagAfter = (dataSource?.profile?.metricPlatform?.importDiagnostics || []).length;
-    if (diagAfter > diagBefore) {
-      // 引导到指标平台“模型关联”页查看重命名/冲突/未随导入明细（不重写导入模块）
-      Message.warring({title: FormatMessage.string({
-        id: 'metrics.binding.diag.importNotice', data: {count: diagAfter - diagBefore}})});
-    }
     modal && modal.close();
   };
   const importFromPDMan = (type) => {
@@ -1786,21 +1812,59 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   const _wbCreateObject = (type) => {
     _contextMenuClick(null, getMenu('add', '', type, [], groupTypeRef.current, ''));
   };
+  // UX-13：向导完成后定位新表——回到模型域，打开第一张新表页签并在资源树选中，
+  // 提示去“数据库代码”页签查看 DDL（复用唯一打开入口 _onMenuClick 与目录 locate）
+  const _forwardFinished = ({createdEntityIds}) => {
+    const first = firstCreatedEntity(dataSourceRef.current, createdEntityIds);
+    if (!first) {
+      Message.success({title: FormatMessage.string({id: 'optSuccess'})});
+      return;
+    }
+    const locate = () => {
+      setWbTreeFilter('');
+      _onMenuClick(first.id, 'entity', null, 'entity.svg');
+      // 资源树需按并入新表后的源重建，下一轮事件循环再定位（locate 闭包随渲染刷新）
+      setTimeout(() => catalogRef.current?.jumpSimplePosition(first.id, 'entity'), 0);
+      Message.success({
+        title: FormatMessage.string({
+          id: 'forward.finishHint',
+          data: {
+            count: (createdEntityIds || []).length,
+            name: first.defKey,
+            tab: FormatMessage.string({id: 'tableEdit.dbDDL'}),
+          },
+          defaultMessage: FormatMessage.string({id: 'optSuccess'}),
+        }),
+        time: 4000,
+      });
+    };
+    if (menuType !== '1') {
+      // 生成已提交，成功反馈不依赖模块切换：规则检查模块有未保存配置时用户可能选择留下，
+      // 此时 locate 不会执行；切换成功后 locate 再提示新表位置与 DDL 页签
+      Message.success({title: FormatMessage.string({id: 'optSuccess'})});
+      // eslint-disable-next-line no-use-before-define
+      _menuTypeChange('1', locate);
+    } else {
+      locate();
+    }
+  };
   // S2 R3：逻辑 → 物理正向生成向导（读最新有效草稿；只读不进入；
   // 提交为纯增量原子合并，不触碰既有实体/其他 tab 草稿）
-  const _wbOpenForwardWizard = (preselect) => {
+  // UX-13：资源树右键/“⋯”、逻辑实体编辑器顶部按钮、顶栏“工具”菜单三处入口共用本函数
+  const openForwardEngineering = (preselect) => {
     if (mode === READING) return;
     let modal;
     const close = () => { modal && modal.close(); };
     modal = openModal(<ForwardEngineering
       getDraftSource={getSearchDataSource}
       getSource={getDataSource}
-      preselect={preselect}
+      preselect={Array.isArray(preselect) ? preselect : []}
       onClose={close}
       onCommit={(next) => {
         dataSourceRef.current = next;
         restProps.update(next);
       }}
+      onFinish={_forwardFinished}
     />, {
       fullScreen: true,
       title: FormatMessage.string({id: 'forward.title'}),
@@ -1849,6 +1913,10 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   };
   const tempData = {};
   const _openModal = (name, active) => {
+    // F.2：设置/数据库等弹窗都面向数据项目（会写 profile/dbConn），指标库独立项目不打开
+    if (isMetricsLibrary(dataSourceRef.current)) return;
+    // H.1：画图/业务独立项目只打开设置（限定系统参数页签），数据库连接等数据侧弹窗不打开
+    if (isPlatformProject && name !== 'config') return;
     let modal = null;
     let Com = '';
     let title = '';
@@ -1910,8 +1978,11 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
               },
             ];
             needUpdates.forEach(({key, langName}) => {
+              // 很旧的文件（含画图/业务项目）可能缺该配置：跳过，不崩溃也不补写空数组
+              const fields = _.get(tempDataSource, key);
+              if (!Array.isArray(fields)) return;
               tempDataSource = _.set(tempDataSource, key,
-                  _.get(tempDataSource, key).map((f) => {
+                  fields.map((f) => {
                     return {
                       ...f,
                       defName: FormatMessage.string({id: `projectTemplate.${langName}.${f.defKey}`})
@@ -1992,6 +2063,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     };
     modal = openModal(<Com
       active={active}
+      tabs={name === 'config' ? configTabsForProject(dataSourceRef.current?.module) : null}
       config={config}
       lang={config.lang}
       dataChange={dataChange}
@@ -2043,6 +2115,12 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     }
   };
   const navigatePlatform = request => {
+    // H.1：画图/业务项目只保留各自工作区：跨到其他模块（数据资产、画图↔业务）给出可读提示，不切换
+    const hint = platformNavigationHint(dataSourceRef.current?.module, request.module);
+    if (hint) {
+      Message.warring({title: FormatMessage.string({id: hint})});
+      return;
+    }
     if (request.module === 'drawing') {setDrawingSession({view: 'documents', active: request.id, locate: request.cellId ? {id: request.cellId, nonce: Date.now()} : null});setPlatformReturn(menuType);setMenuType('7');return;}
     if (request.module === 'business') {setPlatformReturn(menuType);setPlatformRequest({...request, nonce: Date.now()});setMenuType('8');return;}
     const key = request.collection || 'diagrams';
@@ -2051,33 +2129,15 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     setPlatformReturn(menuType);setMenuType('1');
     _jumpDetail(key === 'diagramRefs' ? {...asset, cellId: request.cellId, originKey: asset.canvasData?.cells?.find(c => c.id === request.cellId)?.originKey} : asset, key);
   };
-  // M4B/M5A 指标定位事件（只接指标目标）：definition=打开指标定义（含从模型字段预填的
-  // 原子草案），bindings=打开模型关联详情，lineage=打开血缘与影响页焦点。经
-  // metricsKeepAlive 保活切换，切回模型域不丢已存状态；未提交表单由
-  // MetricsWorkbench 脏守卫先确认。
-  const openMetricTarget = request => {
-    if (!request || (request.module !== 'definition' && request.module !== 'bindings'
-      && request.module !== 'lineage')) return;
-    setMetricsKeepAlive(true);
-    if (menuType !== '11') setPlatformReturn(menuType);
-    setMetricsOpenRequest({...request, nonce: Date.now() + Math.random()});
-    setMenuType('11');
-  };
-  // M4B 从指标平台精确打开模型/字段：端点按稳定 ID 解析当前项目（不在场即忽略，
-  // 不猜同名对象）；fieldDefKey 经 tab param/twinkle 定位到具体字段行。
-  const openModelFromMetrics = ref => {
-    if (!ref || !ref.collection || !ref.objectId) return;
-    const object = ((getDataSource() || {})[ref.collection] || [])
-      .find(d => d.id === ref.objectId);
-    if (!object) return;
-    const typeMap = {entities: 'entity', logicEntities: 'logicEntity',
-      conceptEntities: 'conceptEntity'};
-    const type = typeMap[ref.collection];
-    if (!type) return;
-    setPlatformReturn('11');
-    setMenuType('1');
-    _onMenuClick(ref.objectId, type, null, 'fa-table',
-      ref.fieldDefKey ? {defKey: ref.fieldDefKey} : null);
+  // P5：指标库里“打开模型”只提示该模型所在的数据项目名与元数据文件路径，不跳转
+  const openModelFromLibrary = (ref) => {
+    const hit = ref && ref.objectId ? modelOfObject(dataSourceRef.current, ref.objectId) : null;
+    Modal.info({
+      title: FormatMessage.string({id: 'metrics.links.openModelTitle'}),
+      message: hit ? FormatMessage.string({id: 'metrics.links.openModel',
+        data: {name: hit.projectName || hit.projectId, path: hit.path}})
+        : FormatMessage.string({id: 'metrics.links.openModelUnknown'}),
+    });
   };
   const getTabComponent = (t) => {
     const type = t.type;
@@ -2097,7 +2157,6 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
         updateDataSource={restProps?.update}
         getDataSource={getDataSource}
         jumpDetail={_jumpDetail}
-        openMetric={openMetricTarget}
         hasRender={instance => hasRender(t.tabKey, instance)}
         hasDestory={() => hasDestroy(t.tabKey)}
         tabDataChange={data => tabDataChange(data, t)}/>;
@@ -2147,7 +2206,6 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           tabDataChange={data => tabDataChange(data, t)}
           jumpDetail={_jumpDetail}
           readOnly={mode === READING}
-          openMetric={openMetricTarget}
           />);
     } else if (type === 'logicEntity') {
       return (
@@ -2171,7 +2229,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           setMenuType={setMenuType}
           openCheckRuleConfig={openCheckRuleConfig}
           readOnly={mode === READING}
-          openMetric={openMetricTarget}
+          openForwardEngineering={openForwardEngineering}
         />);
     } else if (type === 'view') {
       return <View
@@ -2236,6 +2294,10 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     return m.defName || m.defKey;
   };
   const iconClick = (e, key) => {
+    // F.2：指标库独立项目只接受保存/另存为/刷新/主题，其余命令会把数据项目结构写进指标库
+    if (isMetricsLibraryCommandBlocked(dataSourceRef.current?.module, key)) return;
+    // H.1：画图/业务独立项目只接受保存/另存为/刷新/主题/操作历史，避免把数据模型集合写进画图/业务文件
+    if (isPlatformProjectCommandBlocked(dataSourceRef.current?.module, key)) return;
     switch (key) {
       case 'save': saveProject();break;
       case 'refresh': refreshProject();break;
@@ -2355,8 +2417,9 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
       }
       setMenuType(key);
       // S3：从其他主模块回到模型域且无打开文档时，默认呈现企业首页
-      // （原有 tabs 与草稿保留，不强制关闭/重建）
-      if (key === '1' && tabsRef.current.length === 0) {
+      // （原有 tabs 与草稿保留，不强制关闭/重建）。
+      // UX-02：空项目不打开封面，与挂载时一致，编辑区保留三步引导
+      if (key === '1' && tabsRef.current.length === 0 && !isProjectEmpty(dataSourceRef.current)) {
         _onMenuClick('home-cover', 'home', null, 'fa-home');
       }
       afterChange && afterChange();
@@ -2375,8 +2438,9 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
     catalogRef.current?.jumpPosition(d, key === 'entities' && d.type === 'refViews' ? 'views' : key);
   };
   const backProjectConfirm = async () => {
-    try {await drawingPersistence.flush();} catch (err) {Message.error({title: err.message});return;}
-    // M2：关闭项目会卸载指标平台（未提交表单丢失），有脏表单先确认
+    // 显示可读文案(如工程文件被删时提示另存为/导出恢复副本),不显示原始错误码
+    try {await drawingPersistence.flush();} catch (err) {Message.error({title: humanError(err)});return;}
+    // 关闭项目会卸载指标工作台（指标库项目；未提交表单丢失），有脏表单先确认
     const proceedClose = () => confirmBackProjects(dataSourceRef.current, restProps.close);
     if (metricsRef.current && metricsRef.current.isDirty && metricsRef.current.isDirty()) {
       metricsRef.current.checkLeave(proceedClose);
@@ -2427,6 +2491,18 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
   };
   const openHome = () => {
     _onMenuClick('home-cover', 'home', null, 'fa-home');
+  };
+  // UX-02：空项目三步引导按钮 → 既有入口（资源树 root 总菜单的概念实体项 / 未归类逻辑实体新建 /
+  // 前向工程向导 / 顶栏“导出 → Word”同一处理 iconClick('word')）
+  const _onboardingAction = (action) => {
+    switch (action) {
+      case ONBOARDING_ACTIONS.createConceptEntity:
+        catalogRef.current?.runRootCreate(CATALOG_MENU_KEYS.createConceptEntity); break;
+      case ONBOARDING_ACTIONS.createLogicEntity: catalogRef.current?.createLogicEntity(); break;
+      case ONBOARDING_ACTIONS.forwardEngineering: openForwardEngineering([]); break;
+      case ONBOARDING_ACTIONS.exportDocument: iconClick(null, 'word'); break;
+      default: break;
+    }
   };
   // S3：目录“企业首页组件”点击/拖放入口 —— 打开企业首页并按公共合同发起添加请求
   // （addRequest:{kind,nonce}，EnterpriseHome 消费后按 nonce 去重；只读态由首页禁写）
@@ -2554,7 +2630,15 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
             closeTab={_tabClose}
             onChange={_tabChange}
             excess={standardFieldMemo}
-            empty={<MessageHelp openHome={openHome} prefix={currentPrefix}/>}
+            empty={menuType === '1' && shouldShowEmptyStateGuide({
+              dataSource: restProps.dataSource, tabCount: tabs.length,
+            }) ? <EmptyStateGuide
+              prefix={currentPrefix}
+              dataSource={restProps.dataSource}
+              readOnly={mode === READING}
+              onAction={_onboardingAction}
+              openHome={openHome}
+            /> : <MessageHelp openHome={openHome} prefix={currentPrefix}/>}
             >
             {tabs.map((t) => {
                 const title = getTabTitle(t);
@@ -2718,6 +2802,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
         iconClick={iconClick}
         openModal={_openModal}
         onCreateObject={_wbCreateObject}
+        openForwardEngineering={openForwardEngineering}
         hideModelCreate
         onOpenAiAssistant={() => {
           aiKeepAliveRef.current = true; // More→AI 打开即进入保活
@@ -2727,6 +2812,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
         canvasExportable={!(activeTab?.type !== 'diagram' || (menuType !== '1' && menuType !== '2'))}
         compact={wbWindowWidth <= 1280}
         dataPlatform={isDataWorkbenchModule(restProps.dataSource?.module)}
+        metricsLibrary={isMetricsProject}
+        platformProject={isPlatformProject}
       />
       {menuType === '7' ? (
         <div className={`${currentPrefix}-home-drawing-area`}>
@@ -2759,27 +2846,26 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           />
         </div>
       ) : null}
-      {/* M2：指标平台整页（menuType 11）。首访后保活（hidden 切换不卸载），
-          未提交表单在模块往返中保留；模型资源树/属性栏由 no-sidebar/no-inspector
-          类收起，原布局偏好不读不写，回模型域自动恢复 */}
-      {metricsKeepAlive ? (
+      {/* 指标工作台整页（menuType 11）只挂在指标库独立项目（F.2；决定 P2 数据项目不挂） */}
+      {isMetricsProject ? (
         <div
           className={`${currentPrefix}-home-metrics-area`}
           hidden={menuType !== '11'}
         >
           <MetricsWorkbench
             ref={metricsRef}
-            source={restProps.dataSource}
-            getDataSource={getDataSource}
-            updateDataSource={restProps.update}
+            source={metricsLibrary.runner.viewOf(restProps.dataSource)}
+            getDataSource={metricsLibrary.runner.getSource}
+            updateDataSource={metricsLibrary.runner.updateDataSource}
             readOnly={mode === READING}
             projectDirty={validateNeedSave(restProps.dataSource)}
-            openRequest={metricsOpenRequest}
-            onOpenModel={openModelFromMetrics}
+            onOpenModel={openModelFromLibrary}
+            modelLinks={metricsModelLinks}
           />
         </div>
       ) : null}
-      <div
+      {/* F.2：指标库独立项目不挂模型资源树、编辑区与属性栏；H.1：画图/业务独立项目同理 */}
+      {(isMetricsProject || isPlatformProject) ? null : <div
         className={`${currentPrefix}-home-resize-container`}
         style={{display: (menuType === '7' || menuType === '8' || menuType === '11') ? 'none' : undefined}}>
         <WorkbenchSidebar
@@ -2825,7 +2911,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
                   }}
                   onOpen={_onMenuClick} onCloseObject={(id, type) => _tabClose(id + separator + type, true)}
                   onDrag={createEmptyTable} filter={wbTreeFilter} viewMode={catalogView}
-                  onGenerate={_wbOpenForwardWizard}
+                  openForwardEngineering={openForwardEngineering}
                   readOnly={mode === READING} onHome={openHome} onHomeAdd={_wbHomeAdd}/>
             </div>
           </TabItem>
@@ -2902,8 +2988,8 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           onPreview={(w) => wbPreviewSidebarWidth(w, false)}
           onCommit={(w) => wbPreviewSidebarWidth(w, true)}
         />
-      </div>
-      <div
+      </div>}
+      {(isMetricsProject || isPlatformProject) ? null : <div
         className={`${currentPrefix}-home-resize-other`}
         style={{
           display: (menuType === '7' || menuType === '8' || menuType === '11') ? 'none' : undefined,
@@ -2936,14 +3022,14 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
           inspectorAvailable={menuType !== '9' && menuType !== '10' && activeTab?.type !== 'home'}
         />
         {renderOperatingFloor()}
-      </div>
+      </div>}
       {/* DATA-WB-FEAT-001：数据库工作区（menuType 9）、资源总览（menuType 10）与首页文档
           激活时不显示属性面板（无对象上下文，不常驻空属性栏），模型/类型域其他文档保持原行为。
           AI 助手强制打开时（更多→AI）独立挂载检查器（AI 页签激活）：不复活资源总览
           空资源树，关闭恢复此前布局（wbInspectorOpen 原值），绘图/业务平台除外。
           R1 保活：打开过 AI 后（aiKeepAliveRef）检查器保持挂载，关闭只经
           home-wb-no-inspector 隐藏（display:none），AI 面板不卸载、状态不丢 */}
-      {((menuType !== '7' && menuType !== '8' && menuType !== '9' && menuType !== '10' && menuType !== '11' && activeTab?.type !== 'home') || aiForcedOpen || aiKeepAliveRef.current) && menuType !== '7' && menuType !== '8' && <WorkbenchInspector
+      {!isMetricsProject && !isPlatformProject && ((menuType !== '7' && menuType !== '8' && menuType !== '9' && menuType !== '10' && menuType !== '11' && activeTab?.type !== 'home') || aiForcedOpen || aiKeepAliveRef.current) && menuType !== '7' && menuType !== '8' && <WorkbenchInspector
         currentPrefix={currentPrefix}
         aiForced={aiForcedOpen}
         aiPanel={aiModelingPanelNode}

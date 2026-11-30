@@ -1,5 +1,6 @@
 import moment from 'moment';
 import _ from 'lodash/object';
+import fs from 'fs';
 //import crypto from 'crypto';
 
 import {
@@ -21,6 +22,13 @@ import {setMemoryCache} from '../../lib/cache';
 import * as template from '../../lib/template';
 import {compareVersion} from '../../lib/update';
 import {EDIT, READING} from '../../lib/variable';
+import '../../lib/Math';
+import {
+  ensureProjectMetadataId, writeModelSidecar, readSidecarProjectId, removeModelSidecar, moveModelSidecar,
+  sidecarErrorReason,
+} from '../../lib/metadata';
+import { Message, FormatMessage } from '../../components';
+import {rebaseModelLinks} from '../../lib/metrics/linkPath';
 
 /*
 * 核心的action 负责整个项目的保存和删除
@@ -131,8 +139,13 @@ export const autoSaveProject = (data) => {
     const {info, mode} = getState()?.core || {};
     if (mode === READING || !info) return Promise.resolve(false);
     return queueProjectOperation(info, async () => {
-      await saveProjectVersion(info, tempData, tempData.entities?.length > 1000);
-      await withCallback(cb => getBackupAllFile({info, data: tempData}, cb));
+      // 参数缺 metadataId 时沿用同一项目 redux 中的可用 ID（排队期间已切换项目则不借用）；自动保存从不生成 ID
+      const core = getState()?.core || {};
+      const currentId = core.info === info ? core.data?.metadataId : null;
+      const toSave = !hasMetadataId(tempData.metadataId) && isUsableMetadataId(currentId)
+        ? {...tempData, metadataId: currentId} : tempData;
+      await saveProjectVersion(info, toSave, toSave.entities?.length > 1000);
+      await withCallback(cb => getBackupAllFile({info, data: toSave}, cb));
       return true;
     }).catch(async (err) => {
       await writeLog(err).catch(() => {});
@@ -141,9 +154,72 @@ export const autoSaveProject = (data) => {
   };
 };
 
+// 元数据旁路文件：保存成功后写出；失败只告警，不影响保存结果。
+// 提示“一次性”= 本次会话内每个工程路径只弹一次（console.warn 每次失败都记）。
+const sidecarNoticeShown = new Set();
+const sidecarOptions = () => ({fs: fs.promises, now: () => new Date().toISOString()});
+const reportSidecarResult = (projectPath, result) => {
+  try {
+    if (!result || result.ok) return;
+    console.warn(`[metadata] 旁路文件写出失败 ${projectPath}: ${result.error}`);
+    if (sidecarNoticeShown.has(projectPath)) return;
+    sidecarNoticeShown.add(projectPath);
+    // 常见失败给出可读原因，其余显示原始信息
+    const reason = sidecarErrorReason(result.error);
+    const error = reason ? FormatMessage.string({id: `metadata.sidecarReason.${reason}`}) : result.error;
+    Message.warring({
+      title: FormatMessage.string({id: 'metadata.sidecarWriteFailed', data: {error}}),
+      time: 5000,
+    });
+  } catch (e) {
+    // 提示失败不得影响保存
+  }
+};
+
+// 项目身份（metadataId）在保存队列内确定，避免每次调用各自生成导致漂移。优先级：
+// 当前 redux 数据（仅当 redux 仍是本项目）→ 本次保存参数 → （普通保存、数据项目）工程旁已有旁路文件的
+// projectId → 新生成。旁路文件兜底覆盖“恢复无 ID 的旧版本/备份后保存”；读取失败视为无旁路文件，不阻塞保存。
+const hasMetadataId = value => typeof value === 'string' && value !== '';
+// 可作全局 ID 段的 ID（非空且不含 ':'），自动保存只沿用这类 ID
+const isUsableMetadataId = value => hasMetadataId(value) && value.indexOf(':') === -1;
+const resolveSaveMetadataId = async (current, data, saveAs, info) => {
+  if (hasMetadataId(current?.metadataId)) return current.metadataId;
+  if (hasMetadataId(data?.metadataId)) return data.metadataId;
+  if (!saveAs && info && (data?.module || 'data') === 'data') {
+    return readSidecarProjectId(info, {fs: fs.promises});
+  }
+  return null;
+};
+
+// 保存成功后的 redux 发布。redux 已切换到其他项目（info 变化）时：不发布、不改 memoryCache，返回 false。
+// 仍是本项目时：引用未变则发布 canonical 已存快照；落盘窗口内 redux 已被其他入口更新则不覆盖新变更
+// （保持脏状态），只把本次落盘使用的 metadataId 并入当前数据，使下次保存沿用同一身份。
+// 保存开始时 redux 就已不是本项目（排队期间切走又重新打开）：只并入 ID，不动 memoryCache。
+// 另存为（savedPath 为新路径）时，指标库当前数据的模型来源仍相对旧位置 info：一并按新位置重算后并入。
+const publishSavedProject = (dispatch, getState, start, tempData, info, savedPath) => {
+  const core = getState()?.core || {};
+  if (core.info !== info) return false;
+  if (start.same) setMemoryCache('data', tempData);
+  if (start.same && core.data === start.data) {
+    dispatch(saveProjectSuccess(tempData));
+    return true;
+  }
+  const current = core.data;
+  if (current && typeof current === 'object') {
+    const patch = {};
+    if (current.metadataId !== tempData.metadataId) patch.metadataId = tempData.metadataId;
+    if (current.module === 'metrics' && savedPath && savedPath !== info) {
+      const links = rebaseModelLinks(current.modelLinks, info, savedPath);
+      if (links !== current.modelLinks) patch.modelLinks = links;
+    }
+    if (Object.keys(patch).length > 0) dispatch(updateProject({...current, ...patch}));
+  }
+  return true;
+};
+
 export const saveProject = (data, title, saveAs, callback) => {
   const time = moment().format('YYYY-M-D HH:mm:ss');
-  const tempData = {
+  const baseData = {
     ...data,
     createdTime: saveAs ? time : data.createdTime || time,
     updatedTime: time,
@@ -161,34 +237,43 @@ export const saveProject = (data, title, saveAs, callback) => {
       // 新的项目更新（其他入口直接更新 redux），成功后不覆盖——保留新变更并保持
       // validateNeedSave 脏状态待下次保存；引用未变才发布 canonical 已存快照，
       // 使 redux 与 memoryCache('data') 引用一致（否则保存后恒判“未保存”）。
-      const dataAtSaveStart = getState()?.core?.data;
+      // 排队期间可能已切换到其他项目：只在 redux 仍是本项目（info 相同）时使用其数据与 ID。
+      const core = getState()?.core || {};
+      const start = {same: core.info === info, data: core.data};
       let error;
       try {
+        // 所有模块的项目文件都带稳定的 metadataId（补上的 ID 进入本次保存的数据）
+        const knownId = await resolveSaveMetadataId(start.same ? start.data : null, baseData, saveAs, info);
+        const {dataSource: tempData} = ensureProjectMetadataId(
+          hasMetadataId(knownId) ? {...baseData, metadataId: knownId} : baseData, () => Math.uuid());
         if (saveAs) {
           const getName = p => basename(p, '.json').split('.')[0];
+          // 指标库另存为：模型来源的相对路径按新文件位置重算（旧位置 info 解析出绝对路径）
+          const rebasedLinks = (target, newPath) => (target.module === 'metrics'
+            ? {modelLinks: rebaseModelLinks(target.modelLinks, info, newPath)} : {});
           const path = await saveJsonPromiseAs(tempData, (d, f) => {
             const oldData = JSON.parse(d.toString().replace(/^\uFEFF/, ''));
             oldData.name = getName(f);
-            return JSON.stringify(oldData, null, 2);
+            return JSON.stringify({...oldData, ...rebasedLinks(oldData, f)}, null, 2);
           });
           const name = getName(path);
+          Object.assign(tempData, rebasedLinks(tempData, path));
           await withCallback(cb => addHistory({
             describe: tempData.describe || '', name, avatar: tempData.avatar || '', path,
           }, cb)(dispatch, getState));
           tempData.name = name;
           trackProjectVersion(path, tempData);
-          setMemoryCache('data', tempData);
-          if (getState()?.core?.data === dataAtSaveStart) {
-            dispatch(saveProjectSuccess(tempData));
+          // 已切换到其他项目时不得把其 info 改成本项目的新路径
+          if (publishSavedProject(dispatch, getState, start, tempData, info, path)) {
+            dispatch(updateProjectInfo(path));
           }
-          dispatch(updateProjectInfo(path));
+          // 旁路文件跟随另存为后的新路径
+          reportSidecarResult(path, await writeModelSidecar(path, tempData, sidecarOptions()));
         } else {
           await saveProjectVersion(info, tempData, tempData.entities?.length > 1000);
           await withCallback(cb => getBackupAllFile({info, data: tempData}, cb));
-          setMemoryCache('data', tempData);
-          if (getState()?.core?.data === dataAtSaveStart) {
-            dispatch(saveProjectSuccess(tempData));
-          }
+          publishSavedProject(dispatch, getState, start, tempData, info);
+          reportSidecarResult(info, await writeModelSidecar(info, tempData, sidecarOptions()));
         }
       } catch (err) {
         error = err;
@@ -296,7 +381,7 @@ export const createProject = (data, path, title, type) => {
   return (dispatch, getState) => {
     dispatch(openLoading(title));
     // 如果传递的路径则直接保存 反之则需要选取路径
-    new Promise((res, rej) => {
+    return new Promise((res, rej) => {
       if (!path) {
         openFileOrDirPath([], ['openDirectory']).then((dir) => {
           res(dir);
@@ -318,15 +403,19 @@ export const createProject = (data, path, title, type) => {
         throw new Error(allLangData[config.lang].createProjectExists);
       } else {
         const time = moment().format('YYYY-M-D HH:mm:ss');
-        const newData = {
-          ...emptyProject,
+        // 新项目创建即带 metadataId（调用方已给出则保留），避免首次保存时沿用同名位置残留旁路文件中的旧身份。
+        // 指标库（module=metrics）不合并数据项目空模板：文件里只有指标库结构，不带模型集合与数据项目默认配置
+        const {dataSource: newData} = ensureProjectMetadataId({
+          ...(data?.module === 'metrics' ? {} : emptyProject),
           ...data,
           version,
           createdTime: time,
           updatedTime: time,
-        };
-        saveJsonPromise(realFilePath, newData, false, true, true).then(() => {
+        }, () => Math.uuid());
+        return saveJsonPromise(realFilePath, newData, false, true, true).then(async () => {
           trackProjectVersion(realFilePath, newData);
+          // 数据项目立即写出旁路文件，覆盖可能残留的旧文件；失败只告警
+          reportSidecarResult(realFilePath, await writeModelSidecar(realFilePath, newData, sidecarOptions()));
           addHistory({
             describe: newData.describe || '',
             name: newData.name || '',
@@ -370,6 +459,16 @@ export const updateProject = (data) => {
   };
 };
 
+// 改名/移动成功后迁移旁路文件（失败时删除旧文件）；任何错误都不影响改名结果
+const moveSidecarAfterRename = async (oldFilePath, newFilePath, projectName) => {
+  try {
+    const result = await moveModelSidecar(oldFilePath, newFilePath, {fs: fs.promises, projectName});
+    if (!result.ok) console.warn(`[metadata] 旁路文件迁移失败 ${oldFilePath}: ${result.error}`);
+  } catch (e) {
+    // 迁移失败不得回滚已完成的改名
+  }
+};
+
 export const renameProject = (newData, oldData, title, dataInfo) => {
   return (dispatch, getState) => {
     const oldFilePath = dirSplicing(dataInfo.path, '');
@@ -401,14 +500,20 @@ export const renameProject = (newData, oldData, title, dataInfo) => {
           rollbackDirectories.push(renameVersion(oldFilePath, newFilePath, oldData, newData));
           rollbackDirectories.push(renameBackupAllFile(oldFilePath, newFilePath, oldData, newData));
         }
-        await saveJsonPromise(newFilePath, _.omit({
-          ...oldData, ...newData, updatedTime: moment().format('YYYY-M-D HH:mm:ss'),
-        }, ['path']), false, moving, true);
+        const merged = {...oldData, ...newData, updatedTime: moment().format('YYYY-M-D HH:mm:ss')};
+        // 指标库：模型来源存的是相对项目文件的路径，移动/改名后按新文件位置重算（同目录改名时不变）
+        if (merged.module === 'metrics' && Array.isArray(merged.modelLinks)) {
+          merged.modelLinks = rebaseModelLinks(merged.modelLinks, oldFilePath, newFilePath);
+        }
+        await saveJsonPromise(newFilePath, _.omit(merged, ['path']), false, moving, true);
         written = true;
         historyAttempted = true;
         await withCallback(cb => updateHistory(oldHistory, newHistory, cb)(dispatch, getState));
         // 项目与全部历史落盘成功后，最后才删除旧文件。
-        if (moving) deleteFile(oldFilePath);
+        if (moving) {
+          deleteFile(oldFilePath);
+          await moveSidecarAfterRename(oldFilePath, newFilePath, newData.name);
+        }
         dispatch(closeLoading(STATUS[1], null));
         return true;
       } catch (err) {
@@ -441,5 +546,9 @@ export const removeProject = (data, title) => {
     deleteFile(data.path);
     // 更新历史记录
     removeHistory(data)(dispatch, getState);
+    // 一并删除旁路文件，避免同名新项目沿用已删除项目的身份、指标库同步到冻结的孤儿快照；失败只记日志
+    return removeModelSidecar(data.path, {fs: fs.promises}).then((result) => {
+      if (!result.ok) console.warn(`[metadata] 旁路文件删除失败 ${data.path}: ${result.error}`);
+    }).catch(() => {});
   };
 };

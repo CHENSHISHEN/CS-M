@@ -1,39 +1,35 @@
 import React from 'react';
 import {FormatMessage} from 'components';
 import {KIND_KEYS, STATUS_KEYS} from './commands';
+import {guidanceOf, isLinkError, docReasonKeyOf, MODEL_DOC_INVALID_KEY} from './errorGuidance';
 
 // 指标平台 M2：页面级共享渲染助手（纯渲染函数，无 hooks——直接调用渲染，
 // 与组件写法在真实 React 下等价，同时便于无渲染器的合成测试逐层执行）。
 
-// M1 结构化错误 → 本地化文案（messageKey + params），附定位 path
+// M1 结构化错误 → 本地化文案（messageKey + params），附定位 path。
+// 模型来源类错误（isLinkError）的 path（file、doc.meta 等）不对应表单控件，不直出；
+// 元数据文档校验失败把校验码换成可读原因（{reason}）
 export const renderMetricErrorText = (error) => {
   if (error == null) return null;
+  const params = error.messageKey === MODEL_DOC_INVALID_KEY
+    ? {...(error.params || {}), reason: FormatMessage.string({id: docReasonKeyOf(error.code)})}
+    : error.params;
   return <span className='chiner-metrics-err-text'>
-    <FormatMessage id={error.messageKey || 'metric.error.invalidValue'} data={error.params}/>
-    {error.path ? <code className='chiner-metrics-err-path'>{error.path}</code> : null}
+    <FormatMessage id={error.messageKey || 'metric.error.invalidValue'} data={params}/>
+    {error.path && !isLinkError(error) ? <code className='chiner-metrics-err-path'>{error.path}</code> : null}
   </span>;
 };
 
 // M5B 错误业务化：按错误码类别给出“业务影响 + 下一步”摘要（真实失败不被隐藏，
-// 不伪造成功）；错误码 / 开发期 message 留在可展开技术详情中
-const ERROR_GUIDANCE_STATE = ['REVISION_CONFLICT', 'ACTIVE_DRAFT_EXISTS', 'IMMUTABLE_PUBLISHED',
-  'DUPLICATE_CODE', 'DUPLICATE_ID', 'SCHEMA_VERSION_UNSUPPORTED'];
-const guidanceOf = (code) => {
-  if (code === 'READ_ONLY') {
-    return {impactKey: 'metrics.err.impactReadonly', nextKey: 'metrics.err.nextReadonly'};
-  }
-  if (code && ERROR_GUIDANCE_STATE.indexOf(code) >= 0) {
-    return {impactKey: 'metrics.err.impactState', nextKey: 'metrics.err.nextState'};
-  }
-  return {impactKey: 'metrics.err.impactValidation', nextKey: 'metrics.err.nextValidation'};
-};
+// 不伪造成功）；错误码 / 开发期 message 留在可展开技术详情中。映射见 ./errorGuidance
 
 // 错误清单：点击项滚动并聚焦到对应表单控件（data-error-path 与 M1 path 对齐）
 export const renderErrorList = ({errors, onLocate, testId}) => {
   if (!errors || !errors.length) return null;
   return <ul className='chiner-metrics-errors' data-testid={testId || 'metrics-error-list'}>
     {errors.map((error, index) => {
-      const guidance = guidanceOf(error && error.code);
+      const guidance = guidanceOf(error);
+      const linkError = isLinkError(error);
       return <li
         key={`${error.code}-${error.path}-${index}`}
         className='chiner-metrics-errors-item'
@@ -49,7 +45,7 @@ export const renderErrorList = ({errors, onLocate, testId}) => {
             }
           }}
         >
-          <span className='chiner-metrics-errors-code'>{error.code}</span>
+          {linkError ? null : <span className='chiner-metrics-errors-code'>{error.code}</span>}
           {renderMetricErrorText(error)}
           <span className='chiner-metrics-errors-guide' data-testid='metrics-error-guide'>
             <FormatMessage id={guidance.impactKey}/>
@@ -98,3 +94,30 @@ export const renderFieldRow = ({labelKey, errorPath, hint, span, children}) => <
   <div className='chiner-metrics-field-control'>{children}</div>
   {hint ? <p className='chiner-metrics-field-hint'><FormatMessage id={hint}/></p> : null}
 </div>;
+
+// 绑定状态 / 角色标签（关联页与血缘页共用；原在模型侧“指标关联”面板，决定 P2 移除该面板后迁到此处）
+const BINDING_ROLE_KEYS = {
+  COMPUTES_FROM: 'metrics.binding.role.computesFrom',
+  MATERIALIZES_INTO: 'metrics.binding.role.materializesInto',
+  CONSUMED_BY: 'metrics.binding.role.consumedBy',
+  SEMANTIC_MATCH: 'metrics.binding.role.semanticMatch',
+};
+
+const BINDING_STATE_KEYS = {
+  suggested: 'metrics.binding.state.suggested',
+  confirmed: 'metrics.binding.state.confirmed',
+  unresolved: 'metrics.binding.state.unresolved',
+  released: 'metrics.binding.state.released',
+};
+
+export const renderBindingStateTag = state => <span
+  className={`chiner-metrics-tag chiner-metrics-binding-state-${state}`}
+  data-testid={`metrics-binding-state-${state}`}>
+  <FormatMessage id={BINDING_STATE_KEYS[state] || 'metrics.binding.state.suggested'}/>
+</span>;
+
+export const renderRoleTag = role => <span
+  className={`chiner-metrics-tag chiner-metrics-binding-role-${role}`}
+  data-testid={`metrics-binding-role-${role}`}>
+  <FormatMessage id={BINDING_ROLE_KEYS[role] || BINDING_ROLE_KEYS.COMPUTES_FROM}/>
+</span>;

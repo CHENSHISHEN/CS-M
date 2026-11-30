@@ -5,6 +5,7 @@ import { getPrefix } from '../../lib/prefixUtil';
 import templateData from '../../lib/template';
 import { moduleRegistry, MODULE_IDS } from '../../lib/moduleRegistry';
 import { createDefaultBusinessModel } from '../../lib/businessStorage';
+import { createMetricsProject } from '../../lib/metric_platform';
 
 export default React.memo(({
   prefix,
@@ -14,16 +15,18 @@ export default React.memo(({
   onCancel,
 }) => {
   const currentPrefix = getPrefix(prefix);
-  const [selectedMode, setSelectedMode] = useState(initialMode);
+  // 不可独立创建的模块回退到数据建模
+  const safeInitialMode = moduleRegistry.getProjectCreatableModules().some(m => m.id === initialMode) ? initialMode : MODULE_IDS.DATA;
+  const [selectedMode, setSelectedMode] = useState(safeInitialMode);
   const [name, setName] = useState('');
   const [dirPath, setDirPath] = useState('');
   const [describe, setDescribe] = useState('');
   const [selectedTemplate, setSelectedTemplate] = useState('blank'); // 'blank' or template key
 
-  const modules = moduleRegistry.getModules();
+  const modules = moduleRegistry.getProjectCreatableModules();
   useEffect(() => {
-    if (visible) {setSelectedMode(initialMode);if (initialMode !== MODULE_IDS.DATA) setSelectedTemplate('blank');}
-  }, [visible, initialMode]);
+    if (visible) {setSelectedMode(safeInitialMode);if (safeInitialMode !== MODULE_IDS.DATA) setSelectedTemplate('blank');}
+  }, [visible, safeInitialMode]);
 
   const handleModeChange = (modeId) => {
     setSelectedMode(modeId);
@@ -50,6 +53,11 @@ export default React.memo(({
     }
 
     // Build project payload
+    // 指标库:初始数据只用 createMetricsProject 的结构(不带描述、模板与模型集合)
+    if (selectedMode === MODULE_IDS.METRICS) {
+      onOk && onOk(createMetricsProject({ name: trimmedName }), dirPath);
+      return;
+    }
     let projectPayload = {
       name: trimmedName,
       describe: describe || trimmedName,
@@ -114,7 +122,7 @@ export default React.memo(({
                       className={`${currentPrefix}-create-proj-mode-card-icon`}
                       style={{ color: m.accentColor }}
                     >
-                      <Icon type={m.icon === 'table' ? 'fa-table' : m.icon === 'flow' ? 'fa-sitemap' : 'fa-th-large'} />
+                      <Icon type={m.icon === 'table' ? 'fa-table' : m.icon === 'flow' ? 'fa-sitemap' : (m.icon && m.icon.indexOf('fa-') === 0 ? m.icon : 'fa-th-large')} />
                     </span>
                     <span className={`${currentPrefix}-create-proj-mode-card-title`}>
                       <FormatMessage id={m.nameKey} />
@@ -154,7 +162,7 @@ export default React.memo(({
                   <span className='required'>*</span> <FormatMessage id='home.projectLocation' />
                 </label>
                 <PathSelectInput
-                  placeholder={FormatMessage.string({ id: 'project.path.placeholder' })}
+                  placeholder={FormatMessage.string({ id: 'home.projectLocationPlaceholder' })}
                   title={FormatMessage.string({ id: 'home.selectDir' })}
                   value={dirPath}
                   onChange={(val) => setDirPath(val)}
@@ -162,8 +170,8 @@ export default React.memo(({
               </div>
             )}
 
-            {/* Description */}
-            <div className={`${currentPrefix}-create-proj-form-item`}>
+            {/* Description（指标库没有描述字段） */}
+            {selectedMode !== MODULE_IDS.METRICS && <div className={`${currentPrefix}-create-proj-form-item`}>
               <label>
                 <FormatMessage id='project.describe' />
               </label>
@@ -172,7 +180,7 @@ export default React.memo(({
                 value={describe}
                 onChange={(e) => setDescribe(e.target.value)}
               />
-            </div>
+            </div>}
 
             {/* Initial Template */}
             <div className={`${currentPrefix}-create-proj-form-item`}>
@@ -211,6 +219,16 @@ export default React.memo(({
                       </div>
                     );
                   })}
+                </div>
+              ) : selectedMode === MODULE_IDS.METRICS ? (
+                <div className={`${currentPrefix}-create-proj-template-item selected`}>
+                  <div className={`${currentPrefix}-create-proj-template-item-name`}>
+                    <Icon type='fa-line-chart' style={{ marginRight: 6, color: '#4e6fb2' }} />
+                    <FormatMessage id='home.metricLibraryBlank' />
+                  </div>
+                  <div className={`${currentPrefix}-create-proj-template-item-desc`}>
+                    <FormatMessage id='home.metricLibraryBlankDesc' />
+                  </div>
                 </div>
               ) : selectedMode === MODULE_IDS.BUSINESS ? (
                 <div className={`${currentPrefix}-create-proj-template-item selected`}>

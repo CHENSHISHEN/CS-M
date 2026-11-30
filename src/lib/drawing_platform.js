@@ -198,6 +198,13 @@ export const instantiateTemplate = (source, template, name) => {
   return {source: {...source, [collection]: [...existing, ...entities], diagrams: [...(source.diagrams || []), diagram]}, module: 'data', documentId: diagramId};
 };
 
+// H.1 修复：模板按项目类型过滤。画图项目只给画图模板，业务项目只给业务模板，
+// 避免把业务/数据模型集合写进画图文件；其他项目（数据项目等）保持全部模板。
+// 注意：业务分支当前未使用——业务项目只挂载 BusinessWorkbench，没有模板入口；
+// “业务项目从模板新建”入口推迟到后续批次（R-H-F1），届时复用此分支
+export const templatesForProject = (templates, module) => (module === 'drawing' || module === 'business'
+  ? templates.filter(t => t.module === module) : templates);
+
 export const treeFind = (root, id) => {
   if (!root) return null;
   if (root.id === id) return root;

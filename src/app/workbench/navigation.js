@@ -150,8 +150,8 @@ export const clampWorkbenchInspectorWidth = (width, windowInnerWidth) => {
 // 主域导航按项目模块门控（DATA-WB-FEAT-001 整改 F2）：
 // - 数据建模平台（module 为 data 或旧项目缺失）：应用新数据轨——左轨不含
 //   业务建模/画图平台入口，新增“数据库”工作区（menuType 9）；
-// - 独立业务/绘图项目（module=business/drawing）：保留原导航行为与原顶部
-//   数据库入口，本轮不改其平台源码。
+// - 独立业务/绘图项目（module=business/drawing）：H.1（决定 P4）只保留各自入口
+//   （画图 7 / 业务 8），去掉模型、标准、交付、版本与顶部数据侧命令。
 // 全局项目首页三平台入口不受此影响。
 export const isDataWorkbenchModule = (module) => module !== 'drawing' && module !== 'business';
 
@@ -160,28 +160,99 @@ const DATA_WORKBENCH_PRIMARY_NAVS = () => ([
   {id: 'model', menuType: '1', icon: 'fa-table', activeMenuTypes: ['1', '2']},
   // S3：资源总览（menuType 10）——真实统计面板，独立左轨入口
   {id: 'overview', menuType: '10', icon: 'fa-tachometer', activeMenuTypes: ['10']},
-  // M2：指标平台（menuType 11）——独立全宽模块，与数据建模共享同一项目模型与
-  // 元数据（module=data 身份不变，切换入口不写 dataSource.module）
-  {id: 'metrics', menuType: '11', icon: 'fa-line-chart', activeMenuTypes: ['11']},
-  {id: 'database', menuType: '9', icon: 'fa-database', activeMenuTypes: ['9']},
+  // 决定 P2：指标平台已独立为指标库项目（module=metrics），数据项目左轨不再有指标入口
+  // G.2：左轨顺序 模型/总览/标准/质量/交付/数据库/版本；
   // 与旧布局一致：只读模式隐藏数据标准与版本入口（对应旧 TabItem key=6/4 的 hidden 语义）
   {id: 'standard', menuType: '6', icon: 'fa-book', activeMenuTypes: ['6'], readOnlyHidden: true},
+  // G.2：规则检查（menuType 5）作为“质量”主入口；次级栏的规则检查入口保留
+  {id: 'quality', menuType: '5', icon: 'fa-check-square-o', activeMenuTypes: ['5']},
   {id: 'delivery', menuType: '3', icon: 'fa-code', activeMenuTypes: ['3']},
+  {id: 'database', menuType: '9', icon: 'fa-database', activeMenuTypes: ['9']},
   {id: 'versions', menuType: '4', icon: 'fa-history', activeMenuTypes: ['4'], readOnlyHidden: true},
 ]);
 
-const LEGACY_WORKBENCH_PRIMARY_NAVS = () => ([
-  {id: 'model', menuType: '1', icon: 'fa-table', activeMenuTypes: ['1', '2']},
-  {id: 'business', menuType: '8', icon: 'fa-briefcase', activeMenuTypes: ['8']},
+// H.1（决定 P4）：画图/业务独立项目各自只有一个入口
+const DRAWING_PROJECT_PRIMARY_NAVS = () => ([
   {id: 'drawing', menuType: '7', icon: 'fa-sitemap', activeMenuTypes: ['7']},
-  {id: 'standard', menuType: '6', icon: 'fa-book', activeMenuTypes: ['6'], readOnlyHidden: true},
-  {id: 'delivery', menuType: '3', icon: 'fa-code', activeMenuTypes: ['3']},
-  {id: 'versions', menuType: '4', icon: 'fa-history', activeMenuTypes: ['4'], readOnlyHidden: true},
+]);
+const BUSINESS_PROJECT_PRIMARY_NAVS = () => ([
+  {id: 'business', menuType: '8', icon: 'fa-briefcase', activeMenuTypes: ['8']},
 ]);
 
-export const getWorkbenchPrimaryNavs = (module) =>
-  (isDataWorkbenchModule(module)
-    ? DATA_WORKBENCH_PRIMARY_NAVS() : LEGACY_WORKBENCH_PRIMARY_NAVS());
+// 指标库独立项目（module=metrics，F.2）：只有指标一个入口，整页指标工作台
+const METRICS_LIBRARY_PRIMARY_NAVS = () => ([
+  {id: 'metrics', menuType: '11', icon: 'fa-line-chart', activeMenuTypes: ['11']},
+]);
+
+// 指标库独立项目（F.2）的顶栏命令白名单：保存、另存为、刷新、主题（返回项目为独立按钮）。
+// 其余命令（导入/导出/工具/设置/AI/历史/新建对象/画布操作等）面向数据项目，会把模型或配置写进
+// 指标库文件，一律屏蔽——顶栏不显示，宿主 iconClick 也直接忽略（覆盖快捷键与折叠菜单）
+export const METRICS_LIBRARY_COMMANDS = ['save', 'saveAs', 'refresh', 'theme'];
+export const isMetricsLibraryCommandBlocked = (module, key) =>
+  module === 'metrics' && METRICS_LIBRARY_COMMANDS.indexOf(key) < 0;
+
+// H.1：画图/业务独立项目的顶栏命令白名单：保存、另存为、刷新、主题，外加设置（只显示系统参数页签，
+// 承载语言/自动保存等应用级选项）与操作历史（备份恢复，是画图/业务文件唯一的回滚入口）。
+// 导入/导出/数据库/工具/AI/新建对象等都面向数据项目，会把数据模型集合或配置写进
+// 画图/业务文件，一律屏蔽；画图自身的导入导出在画图工作区内部，不经顶栏，不受影响
+export const PLATFORM_PROJECT_COMMANDS = ['save', 'saveAs', 'refresh', 'theme', 'configMenu', 'history'];
+export const isPlatformProjectCommandBlocked = (module, key) =>
+  !isDataWorkbenchModule(module) && PLATFORM_PROJECT_COMMANDS.indexOf(key) < 0;
+
+// H.1：数据资产（模型/关系图等）只在数据建模项目（module 为 data 或旧项目缺失）里可跳转；
+// 画图/业务/指标库项目遇到数据资产引用只给提示，不切换工作区。
+// 其他未知 module 与 getWorkbenchPrimaryNavs 一致按数据工作台处理（可跳转）
+export const canNavigateToDataAsset = module => isDataWorkbenchModule(module) && module !== 'metrics';
+
+// H.1 修复：跨模块引用跳转的提示判定（纯函数）。返回 null 表示照常跳转，否则返回提示文案 id：
+// 画图项目里的业务引用、业务项目里的画图引用、画图/业务/指标库项目里的数据资产引用都只提示不切换。
+// 数据项目（含 module 缺失）行为不变
+export const platformNavigationHint = (projectModule, targetModule) => {
+  if (targetModule === 'drawing') {
+    return projectModule === 'business' ? 'platformV3.drawingAssetInDrawingProject' : null;
+  }
+  if (targetModule === 'business') {
+    return projectModule === 'drawing' ? 'platformV3.businessAssetInBusinessProject' : null;
+  }
+  return canNavigateToDataAsset(projectModule) ? null : 'platformV3.dataAssetInDataProject';
+};
+
+// 左轨次级导航（类型设置/规则检查/扩展）只属于数据建模项目
+export const showsModelSecondaryNav = module => isDataWorkbenchModule(module) && module !== 'metrics';
+
+// H.1 修复：画图/业务项目的设置弹窗只显示系统参数页签（语言、自动保存等）；
+// 其他项目返回 null 表示不限定（Config 显示全部页签）
+export const configTabsForProject = module => (isDataWorkbenchModule(module) ? null : ['SystemParameter']);
+
+// H.1 修复 / R-H-F1：H.1 之前画图、业务两类项目都有数据模型、画图、业务三套导航，旧文件里可能留有
+// 其他工作区写入的内容。现在只显示本项目类型的工作区，其余内容原样保留、不显示，打开时据此提示一次；
+// 只读判定，不改数据。返回非空集合路径（如 'entities'、'business.processes'、'drawings'）。
+// 画图项目：数据模型集合 + business.*；业务项目：数据模型集合 + drawings；其他项目返回 []。
+// 新建项目合并了空模板（数据集合为空数组）、业务项目自带内置业务样例、持久化可能补 drawings: []，都不提示
+export const HIDDEN_DATA_MODEL_COLLECTIONS = [
+  'entities', 'logicEntities', 'conceptEntities', 'diagrams', 'views',
+];
+export const HIDDEN_BUSINESS_COLLECTIONS = ['processes', 'businessObjects', 'rules', 'roles'];
+const nonEmpty = value => Array.isArray(value) && value.length > 0;
+export const hiddenForeignCollections = (dataSource) => {
+  const module = dataSource && dataSource.module;
+  if (module !== 'drawing' && module !== 'business') return [];
+  const dataKeys = HIDDEN_DATA_MODEL_COLLECTIONS.filter(k => nonEmpty(dataSource[k]));
+  if (module === 'business') return nonEmpty(dataSource.drawings) ? [...dataKeys, 'drawings'] : dataKeys;
+  const business = dataSource.business || {};
+  return [...dataKeys, ...HIDDEN_BUSINESS_COLLECTIONS
+    .filter(k => nonEmpty(business[k])).map(k => `business.${k}`)];
+};
+
+// R-H-F1：底部状态条的实体/关系图计数属于数据侧信息，画图/业务项目不显示；数据项目与指标库不变
+export const showsModelStatusCounts = module => isDataWorkbenchModule(module);
+
+export const getWorkbenchPrimaryNavs = (module) => {
+  if (module === 'metrics') return METRICS_LIBRARY_PRIMARY_NAVS();
+  if (module === 'drawing') return DRAWING_PROJECT_PRIMARY_NAVS();
+  if (module === 'business') return BUSINESS_PROJECT_PRIMARY_NAVS();
+  return DATA_WORKBENCH_PRIMARY_NAVS();
+};
 
 // 整改 F3：工作台属性面板的“实际可见性”派生。首页文档（tab type 'home'）、
 // 数据库工作区（menuType 9）、资源总览（menuType 10）与指标平台（menuType 11，

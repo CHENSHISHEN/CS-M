@@ -7,8 +7,6 @@ import './style/index.less';
 import {getPrefix} from '../../../lib/prefixUtil';
 import {emptyField, getDefaultLogicSys, getLogicHeaders} from '../../../lib/datasource_util';
 import {getCatalogCategories, categoryObjects, readCatalog} from '../../../lib/model_catalog';
-// M5B-R1：逻辑实体字段删除前指标影响确认（无影响不阻扰）
-import {makeFieldsDeleteCheck} from '../../metrics/deleteImpact';
 
 export default React.memo(({prefix, dataSource, data, dataChange, getDataSource,
                                hasRender, hasDestory, param, isTab, group}) => {
@@ -151,11 +149,6 @@ export default React.memo(({prefix, dataSource, data, dataChange, getDataSource,
         tableType='logicEntity'
         dataSource={dataSource}
         tableDataChange={fields => _dataChange(fields, 'fields')}
-        // M5B-R1：逻辑实体字段删除前指标影响确认（新建未保存实体无 id 不阻扰）
-        checkFieldsDelete={data && data.id
-          ? makeFieldsDeleteCheck(() => (getDataSource ? getDataSource() : dataSource),
-            'logicEntities', data.id)
-          : undefined}
       />;
     };
     const renderTabFields = () => {

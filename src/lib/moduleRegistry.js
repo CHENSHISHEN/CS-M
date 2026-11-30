@@ -1,6 +1,6 @@
 /**
  * 建模平台模块注册中心 (EXT-01)
- * 统一管理内置业务模块（数据建模、业务建模、画图平台）及其元数据、路由契约与就绪状态
+ * 统一管理内置业务模块（数据建模、业务建模、画图平台、指标库）及其元数据、路由契约与就绪状态
  */
 
 export const MODULE_IDS = {
@@ -23,6 +23,8 @@ const DEFAULT_MODULES = [
     actionKey: 'home.startModeling',
     defaultAction: '开始建模',
     accentColor: '#1890ff',
+    // 白字按钮底色:accentColor 与白字对比度不足 4.5:1(WCAG AA),按钮改用更深的同色系
+    buttonColor: '#096dd9',
     tintColor: '#e6f7ff',
     borderColor: '#91d5ff',
     icon: 'table',
@@ -41,6 +43,8 @@ const DEFAULT_MODULES = [
     actionKey: 'home.planBusiness',
     defaultAction: '梳理业务',
     accentColor: '#13c2c2',
+    // 白字按钮底色:accentColor 与白字对比度不足 4.5:1(WCAG AA),按钮改用更深的同色系
+    buttonColor: '#007a7a',
     tintColor: '#e6fffb',
     borderColor: '#87e8de',
     icon: 'flow',
@@ -59,6 +63,8 @@ const DEFAULT_MODULES = [
     actionKey: 'home.createDrawing',
     defaultAction: '创建图形',
     accentColor: '#fa8c16',
+    // 白字按钮底色:accentColor 与白字对比度不足 4.5:1(WCAG AA),按钮改用更深的同色系
+    buttonColor: '#b45309',
     tintColor: '#fff7e6',
     borderColor: '#ffd591',
     icon: 'grid',
@@ -66,8 +72,7 @@ const DEFAULT_MODULES = [
     kind: 'drawing',
   },
   {
-    // M2 指标平台：独立模块入口，但与数据建模共享同一项目（不是第二份指标项目）。
-    // sharedProject=true → 首页不创建独立项目，引导进入数据建模项目左轨“指标平台”。
+    // 指标平台（F.2）：指标库是独立项目类型（module=metrics），通过“模型来源”关联数据项目的元数据文件。
     id: MODULE_IDS.METRICS,
     key: 'metrics',
     nameKey: 'home.metricPlatform',
@@ -75,16 +80,15 @@ const DEFAULT_MODULES = [
     subKey: 'home.metricPlatformSubtitle',
     defaultSub: '原子 · 派生 · 复合指标定义',
     descKey: 'home.metricPlatformDesc',
-    defaultDesc: '与数据建模共享模型与元数据，统一定义、版本与部门口径，可追溯来源模型',
-    actionKey: 'home.enterMetrics',
-    defaultAction: '进入指标平台',
+    defaultDesc: '独立的指标库项目：关联数据项目的模型元数据，统一定义、版本与部门口径，可追溯来源模型',
+    actionKey: 'home.createMetrics',
+    defaultAction: '新建指标库',
     accentColor: '#4e6fb2',
     tintColor: '#edf3fd',
     borderColor: '#c4d4ee',
     icon: 'fa-line-chart',
     isReady: true,
     kind: 'metrics',
-    sharedProject: true,
   },
 ];
 
@@ -96,6 +100,11 @@ class ModuleRegistry {
 
   getModules() {
     return Array.from(this.modules.values());
+  }
+
+  // 可独立创建项目的模块(数据建模、业务建模、画图平台、指标库);sharedProject=true 的模块不可独立创建
+  getProjectCreatableModules() {
+    return this.getModules().filter(m => m.sharedProject !== true);
   }
 
   getModule(idOrKey) {

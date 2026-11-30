@@ -299,7 +299,7 @@ export default ({
 
         {/* Tab 视口内容 */}
         <div className='business-tab-content'>
-          {!activeTab && <div className='empty-editor-tip'>请从左侧新建业务流程、对象、规则，或到画图平台模板中心创建业务建模包。</div>}
+          {!activeTab && <div className='empty-editor-tip'>请从左侧新建业务流程、对象、规则。</div>}
           {activeTab?.type === 'process' && currentProcess && (
             <ProcessCanvas
               key={currentProcess.id}
