@@ -20,10 +20,11 @@ jobs:
             app/package-lock.json
 
       # package-lock.json 的 resolved 均指向 registry.npmmirror.com:仅加 --registry 不会改写这些地址,
-      # 需 --replace-registry-host=always 才会在 GitHub runner 上改从官方 registry 下载;
-      # 测试不需要 Electron 二进制,跳过 electron postinstall 的下载(也避免走 .npmrc 里的镜像)
+      # 需 --replace-registry-host 才会在 GitHub runner 上改从官方 registry 下载;
+      # (只改写 npmmirror 主机:用 always 会把 file:vendor/xlsx 也改成 registry 地址导致 ENOENT)
+      # 测试不需要 Electron 二进制,跳过下载
       - name: Install dependencies
-        run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+        run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=registry.npmmirror.com
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
 
