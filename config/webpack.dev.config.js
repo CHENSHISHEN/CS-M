@@ -83,8 +83,8 @@ module.exports = {
           {
             loader: MiniCssExtractPlugin.loader,
           },
-          "css-loader",
-          { loader: "postcss-loader", options: { plugins: () => [ require('autoprefixer')() ]}},
+          { loader: "css-loader", options: { esModule: false } },
+          { loader: "postcss-loader", options: { postcssOptions: { plugins: [ require('autoprefixer') ] }}},
           { loader: 'less-loader', options: {javascriptEnabled: true}}
         ]
       },

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {Button, Icon, Input, openModal, Upload, FormatMessage, CodeEditor} from 'components';
 import {getPrefix} from '../../../lib/prefixUtil';
+import {getNativeFilePath} from '../../../lib/filePath';
 import model from '../../../lib/workModel.json';
 
 
@@ -8,8 +9,9 @@ export default React.memo(({ prefix, dataSource, dataChange, onOk }) => {
   const [value, updateValue] = useState(dataSource?.profile?.generatorDoc?.docTemplate || '');
   const selectWordFile = () => {
     Upload('application/vnd.openxmlformats-officedocument.wordprocessingml.document', (file) => {
-      updateValue(file.path);
-      dataChange && dataChange(file.path, 'profile.generatorDoc.docTemplate');
+      const filePath = getNativeFilePath(file);
+      updateValue(filePath);
+      dataChange && dataChange(filePath, 'profile.generatorDoc.docTemplate');
     }, (f) => {
       return f.name.endsWith('.docx');
     }, false);

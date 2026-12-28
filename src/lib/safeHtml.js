@@ -2,7 +2,7 @@
 // 所有 dangerouslySetInnerHTML、innerHTML 的内容必须先经过这里,
 // 避免 XSS(渲染进程开启了 nodeIntegration,XSS 会升级为 RCE)。
 import createDOMPurify from 'dompurify';
-import marked from 'marked';
+import {marked} from 'marked';
 
 // 禁止的标签:样式/表单/嵌入类内容在笔记渲染中没有合法用途
 const FORBID_TAGS = ['style', 'form', 'iframe', 'object', 'embed', 'script'];

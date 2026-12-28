@@ -19,7 +19,7 @@ v4.9.4 已包含其中大部分依赖。
 | `redux-thunk` | 2.3.0 | MIT | |
 | `redux-logger` | 3.0.6 | MIT | 仅开发环境启用 |
 | `react-router-dom` | 5.0.1 | MIT | |
-| `prop-types` | 15.6.1 | MIT | |
+| `prop-types` | 15.8.1 | MIT | |
 | `react-ace` | 9.4.1 | MIT | |
 | `ace-builds` | 1.44.0 | BSD-3-Clause | `react-ace` 的依赖（代码编辑器内核） |
 | `react-color` | 2.18.1 | MIT | |
@@ -30,22 +30,22 @@ v4.9.4 已包含其中大部分依赖。
 | `@antv/hierarchy` | 0.6.8 | MIT | |
 | `@antv/x6-react-shape` | 1.3.5 | MIT | |
 | `lodash` | 4.18.1 | MIT | |
-| `jquery` | 3.2.1 | MIT | `public/asset/jquery/jquery.min.js` 另有同版本副本 |
+| `jquery` | 3.7.1 | MIT | `public/asset/jquery/jquery.min.js` 另有同版本副本 |
 | `moment` | 2.31.0 | MIT | |
-| `marked` | 2.1.3 | MIT | |
-| `dompurify` | 2.5.8 | (MPL-2.0 OR Apache-2.0) | HTML 注入点清洗 |
+| `marked` | 4.3.0 | MIT | |
+| `dompurify` | 3.5.2 | (MPL-2.0 OR Apache-2.0) | HTML 注入点清洗 |
 | `node-sql-parser` | 5.3.13 | Apache-2.0 | SQL DDL 解析 |
 | `numeral` | 2.0.6 | MIT | |
-| `dot` | 1.1.2 | MIT | |
+| `dot` | 1.1.3 | MIT | |
 | `html2canvas` | 1.4.1 | MIT | |
 | `dom-to-svg` | 0.12.2 | MIT | |
 | `sortablejs` | 1.7.0 | MIT | |
 | `xterm` | 4.1.0 | MIT | |
 | `xlsx` | 0.20.3 | Apache-2.0 | SheetJS CE，本地 vendor：`vendor/xlsx-0.20.3.tgz` |
 | `crypto` | 1.0.1 | ISC | |
-| `@electron/remote` | 1.2.1 | MIT | |
-| `electron-updater` | 4.3.9 | MIT | |
-| `electron` | 13.1.7 | MIT | 运行时框架 |
+| `@electron/remote` | 2.1.4 | MIT | |
+| `electron-updater` | 6.8.11 | MIT | |
+| `electron` | 45.8.2 | MIT | 运行时框架 |
 
 ## 随仓库内置的前端资源（不经 npm 安装）
 
@@ -56,7 +56,7 @@ v4.9.4 已包含其中大部分依赖。
 
 ## 构建工具链（不随应用分发）
 
-webpack、Babel、ESLint 及相关 loader/插件、electron-builder 23.3.3 等开发依赖，
+webpack、Babel、ESLint 及相关 loader/插件、electron-builder 26.18.0 等开发依赖，
 均为 MIT 许可（个别传递依赖可能为 BSD/ISC 等），以各包自带许可证文件为准。
 
 ## 内置资源

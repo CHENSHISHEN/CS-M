@@ -1,7 +1,7 @@
 // safeHtml 清洗库断言测试(ARCH-01)
 import assert from 'node:assert/strict';
 import {JSDOM} from 'jsdom';
-import marked from 'marked';
+import {marked} from 'marked';
 import {createSafeHtml} from '../src/lib/safeHtml.js';
 
 const win = new JSDOM('<!doctype html><html><body></body></html>').window;

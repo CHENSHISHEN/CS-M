@@ -154,6 +154,26 @@ ok('install: getURL 抛错时按无当前页面处理(只外链/拒绝)', () => 
   assert.equal(e.prevented, true);
   assert.deepStrictEqual(opened, []);
 });
+ok('install: 子窗口首次加载(getURL 为空)只放行父窗口审核过的地址', () => {
+  const parent = fakeContents(FILE_PAGE);
+  installNavigationGuard(parent, {openExternal: () => {}, childWindowOptions: {webPreferences: {sandbox: false}}});
+  assert.deepStrictEqual(parent.handler({url: `${FILE_PAGE}?path=/a`}),
+    {action: 'allow', overrideBrowserWindowOptions: {webPreferences: {sandbox: false}}});
+  const child = fakeContents('');
+  installNavigationGuard(child, {openExternal: () => {}});
+  parent.emit('did-create-window', {webContents: child}, {url: `${FILE_PAGE}?path=/a`});
+  const same = fakeEvent();
+  child.emit('will-navigate', same, `${FILE_PAGE}?path=/a`);
+  assert.equal(same.prevented, false);
+  const other = fakeEvent();
+  child.emit('will-navigate', other, 'file:///etc/passwd');
+  assert.equal(other.prevented, true);
+  // 加载完成后以实际 URL 为准,记下的地址不再生效
+  child.url = FILE_PAGE;
+  const later = fakeEvent();
+  child.emit('will-navigate', later, `${FILE_PAGE}?path=/a`);
+  assert.equal(later.prevented, true);
+});
 ok('install: 非法 contents 返回 false 不抛错', () => {
   assert.equal(installNavigationGuard(null), false);
   assert.equal(installNavigationGuard({}), false);
@@ -170,7 +190,8 @@ ok('install: 默认 opener 为 safeOpenExternal(不安全 URL 不会触碰 elect
 ok('main.js 在 web-contents-created 上为所有 webContents 安装导航守卫', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'src', 'main.js'), 'utf8');
   assert.ok(src.includes("require('./lib/navigationGuard')"));
-  assert.ok(/app\.on\('web-contents-created',[^\n]*installNavigationGuard\(contents\)/.test(src));
+  assert.ok(/app\.on\('web-contents-created',[^\n]*\{\s*installNavigationGuard\(contents, /.test(src));
+  assert.ok(src.includes('remoteMain.enable(contents);'));
 });
 ok('成品构建把 navigationGuard.js / safeExternal.js 复制到 app/build/lib', () => {
   const cfg = require('fs').readFileSync(require('path').join(__dirname, '..', 'config', 'webpack.pro.config.js'), 'utf8');

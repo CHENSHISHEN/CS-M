@@ -3,6 +3,7 @@ import React, { useState, useRef } from 'react';
 import { Icon, Input } from 'components/index';
 import './style/index.less';
 import {getPrefix} from '../../lib/prefixUtil';
+import {getNativeFilePath} from '../../lib/filePath';
 
 export default React.memo(({prefix, defaultValue, title, suffix,
                              placeholder, onChange, base64, accept, uploadBefore,
@@ -19,8 +20,9 @@ export default React.memo(({prefix, defaultValue, title, suffix,
         onChange && onChange(result);
       };
     } else {
-      updateValue(file.path);
-      onChange && onChange(file.path);
+      const filePath = getNativeFilePath(file);
+      updateValue(filePath);
+      onChange && onChange(filePath);
     }
   };
   const _onChange = (e) => {
