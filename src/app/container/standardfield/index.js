@@ -26,6 +26,7 @@ import {getPrefix} from '../../../lib/prefixUtil';
 import { separator } from '../../../../profile';
 import {validateStandardFields, reset} from '../../../lib/datasource_util';
 import './style/index.less';
+import {getNativeFilePath} from '../../../lib/filePath';
 import {calcChangeFieldData, updateFields, updateTabData} from '../../../lib/standard_sync';
 import {connectDB, getLogPath, saveAsTemplate, selectDir, showItemInFolder} from '../../../lib/middle';
 
@@ -138,7 +139,7 @@ export default forwardRef(({prefix, dataSource, updateDataSource, projectInfo,
     Upload('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', (file) => {
       openLoading(FormatMessage.string({id: 'toolbar.importExcel'}));
       connectDB(dataSourceRef.current, configRef.current, {
-        excelFile: file.path,
+        excelFile: getNativeFilePath(file),
       }, 'ParseStandardFieldExcelImpl', (result) => {
         if (result.status === 'FAILED') {
           const termReady = (term) => {

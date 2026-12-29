@@ -85,24 +85,35 @@ function currentUrlOf(contents) {
   }
 }
 
+// window.open 子窗口首次加载前 getURL() 为空,而新版 Electron 会为这次加载触发 will-navigate;
+// 记下父窗口已审核放行的地址,仅供这种情况比对(目标必须与之一致,不放宽规则)
+const approvedChildUrls = new WeakMap();
+
 /**
  * 给一个 webContents 安装守卫(main.js 在 app 'web-contents-created' 时对所有 webContents 调用,
- * 覆盖主窗口与经 window.open 打开的子窗口)。options.openExternal 仅供测试注入。
+ * 覆盖主窗口与经 window.open 打开的子窗口)。options.openExternal 仅供测试注入;
+ * options.childWindowOptions 用作放行子窗口的 overrideBrowserWindowOptions。
  */
 function installNavigationGuard(contents, options) {
   if (!contents || typeof contents.on !== 'function') return false;
   const openExternal = (options && options.openExternal) || safeOpenExternal;
   contents.on('will-navigate', (event, url) => {
-    const decision = decideNavigation(currentUrlOf(contents), url);
+    const decision = decideNavigation(currentUrlOf(contents) || approvedChildUrls.get(contents), url);
     if (decision.action === 'allow') return;
     event.preventDefault();
     if (decision.action === 'external') openExternal(url);
+  });
+  contents.on('did-create-window', (window, details) => {
+    if (window && window.webContents && details) approvedChildUrls.set(window.webContents, details.url);
   });
   if (typeof contents.setWindowOpenHandler === 'function') {
     contents.setWindowOpenHandler((details) => {
       const url = details && details.url;
       const decision = decideWindowOpen(currentUrlOf(contents), url);
-      if (decision.action === 'allow') return {action: 'allow'};
+      if (decision.action === 'allow') {
+        const override = options && options.childWindowOptions;
+        return override ? {action: 'allow', overrideBrowserWindowOptions: override} : {action: 'allow'};
+      }
       if (decision.action === 'external') openExternal(url);
       return {action: 'deny'};
     });

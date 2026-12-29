@@ -107,8 +107,7 @@ module.exports = {
     new OptimizeCssAssetsPlugin({
       // 压缩css
       assetNameRegExp: /\.css$/g,
-      cssProcessor: require('cssnano'),
-      cssProcessorOptions: { discardComments: { removeAll: true } },
+      cssProcessor: require('postcss')([require('cssnano')({ preset: ['default', { discardComments: { removeAll: true } }] })]),
       canPrint: true
     }),
     new MiniCssExtractPlugin({
@@ -144,8 +143,8 @@ module.exports = {
           {
             loader: MiniCssExtractPlugin.loader
           },
-          "css-loader",
-          { loader: "postcss-loader", options: { plugins: () => [ require('autoprefixer')() ]}},
+          { loader: "css-loader", options: { esModule: false } },
+          { loader: "postcss-loader", options: { postcssOptions: { plugins: [ require('autoprefixer') ] }}},
           { loader: 'less-loader', options: {javascriptEnabled: true }}]
       },
       {

@@ -12,8 +12,13 @@
   },
   "license": "MulanPubL-2.0",
   "dependencies": {
-    "@electron/remote": "1.2.1",
-    "electron-updater": "4.3.9"
+    "@electron/remote": "2.1.4",
+    "electron-updater": "6.8.11"
   },
-  "productName": "CS-M"
+  "productName": "CS-M",
+  "overrides": {
+    "electron-updater": {
+      "semver": "^7.8.6"
+    }
+  }
 }

@@ -2,6 +2,7 @@ import React, {useRef, useState} from 'react';
 import {Radio, FormatMessage, Icon, Input, Upload, Tooltip, CodeHighlight} from 'components';
 import empty from '../../lib/template/教学管理系统.pdma';
 import {getPrefix} from '../../lib/prefixUtil';
+import {getNativeFilePath} from '../../lib/filePath';
 
 export default React.memo(({prefix, data = {type: 'URL'}, dataChange}) => {
     const currentPrefix = getPrefix(prefix);
@@ -10,8 +11,9 @@ export default React.memo(({prefix, data = {type: 'URL'}, dataChange}) => {
     const dataRef = useRef({...data});
     const uploadJson = () => {
         Upload('application/json', (f) => {
-            setFile(f.path);
-            dataRef.current.file = f.path;
+            const filePath = getNativeFilePath(f);
+            setFile(filePath);
+            dataRef.current.file = filePath;
             dataChange && dataChange(dataRef.current);
         }, () => true, false);
     };

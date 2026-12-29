@@ -162,7 +162,7 @@ npm run package-mac          # macOS 双架构各出一个 .dmg
 
 说明：
 
-- **macOS 交叉构建 Windows**：electron-builder 23.3.3 交叉构建时会自动下载 Wine 等兼容工具到构建缓存，无需全局手工安装 Wine（0.1.0 首发构建时在 Apple Silicon 主机上实测，见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) 的历史记录）。Apple Silicon 主机需能运行 x86_64 构建工具（Rosetta）；也可使用仓库的 Windows 原生 CI 工作流。Windows 安装包的构建验证与实机安装运行验证分别记录。
+- **macOS 交叉构建 Windows**：electron-builder 交叉构建时会自动下载 Wine 等兼容工具到构建缓存，无需全局手工安装 Wine（0.1.0 首发构建时在 Apple Silicon 主机上实测，见 [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) 的历史记录）。Apple Silicon 主机需能运行 x86_64 构建工具（Rosetta）；也可使用仓库的 Windows 原生 CI 工作流。Windows 安装包的构建验证与实机安装运行验证分别记录。
 - 首次打包需联网下载 Electron 运行时与 NSIS 等构建工具（国内网络已在 `.npmrc` 配置镜像）。
 - 本项目未配置代码签名证书，产物为**未签名**安装包；macOS 首次打开需在"系统设置-隐私与安全性"中允许，Windows SmartScreen 可能提示未知发布者。
 - `npm run build` 仅产出 Web/主进程构建文件到 `app/build`，不打安装包。

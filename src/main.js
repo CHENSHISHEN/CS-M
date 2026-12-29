@@ -14,7 +14,8 @@ if (!app.requestSingleInstanceLock()) {
   return;
 }
 
-require('@electron/remote/main').initialize();
+const remoteMain = require('@electron/remote/main');
+remoteMain.initialize();
 
 // AI Host Broker（纯 CommonJS，开发态 src/host/ai、成品经 webpack 复制到 build/host/ai，路径一致）
 const {createAiHostBroker, registerAiHostIpc} = require('./host/ai');
@@ -27,7 +28,13 @@ app.on('will-quit', () => {aiIpc.dispose();});
 // 导航守卫：窗口开启了 nodeIntegration，禁止被导航到/弹出远程或本地任意页面（外链交系统浏览器打开），
 // 仅放行同一文档（刷新/hash）与应用自身页面的新窗口（成品经 webpack 复制到 build/lib，路径一致）
 const {installNavigationGuard} = require('./lib/navigationGuard');
-app.on('web-contents-created', (event, contents) => {installNavigationGuard(contents);});
+// @electron/remote 2.x 需按 webContents 显式启用(含 window.open 开出的应用内子窗口,其导航由上面的守卫限制)
+// Electron 20 起默认开启渲染进程沙箱:应用内子窗口(操作历史打开备份)必须与主窗口设置一致,否则页面无法加载
+const appWebPreferences = {nodeIntegration: true, contextIsolation: false, sandbox: false};
+app.on('web-contents-created', (event, contents) => {
+  installNavigationGuard(contents, {childWindowOptions: {webPreferences: appWebPreferences}});
+  remoteMain.enable(contents);
+});
 
 // 保持一个对于 window 对象的全局引用，如果你不这样做，
 // 当 JavaScript 对象被垃圾回收， window 会被自动地关闭
@@ -107,11 +114,7 @@ function createWindow() {
     show: false,
     //titleBarStyle: 'customButtonsOnHover',
     backgroundColor: 'transparent',
-    webPreferences: {
-      nodeIntegration: true,
-      contextIsolation: false,
-      enableRemoteModule: true,
-    }
+    webPreferences: {...appWebPreferences}
   });
 
   // AI 窄 IPC：attach 本窗口 webContents（窗口 destroyed 由 Host 自动清理订阅与在途请求）

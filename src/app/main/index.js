@@ -135,6 +135,7 @@ import {drawingPersistence} from '../../lib/drawing_persistence';
 import {humanError} from '../drawing/platform/common';
 import BusinessWorkbench from '../business/BusinessWorkbench';
 import MetricsWorkbench from '../metrics/MetricsWorkbench';
+import {getNativeFilePath} from '../../lib/filePath';
 import {createMetricsLibraryRunner, isMetricsLibrary, modelOfObject} from '../metrics/modelLinks';
 
 const TabItem = Tab.TabItem;
@@ -1294,7 +1295,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
         model && model.close();
         restProps.openLoading();
         connectDB(dataSourceRef.current, configRef.current, {
-          excelFile: file.path,
+          excelFile: getNativeFilePath(file),
         }, 'ParseExcelFileImpl', (result) => {
           dealParseFile(result);
         });
