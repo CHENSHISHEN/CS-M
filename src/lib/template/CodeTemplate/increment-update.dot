@@ -1,0 +1,375 @@
+{{
+    /* 由 bin/sync-ddl-templates.js 写入 empty.json，请修改 CodeTemplate/increment-update.dot 后重新生成 */
+    let dialect = '__DIALECT__';
+    let isPg = ['PostgreSQL','HighGo','Kingbase','GaussDB'].indexOf(dialect) >= 0;
+    let isOra = ['ORACLE','DM','GBase'].indexOf(dialect) >= 0;
+    let blank = function(v){ return v === undefined || v === null || String(v).trim() === ''; };
+    let esc = function(v){
+        let text = blank(v) ? '' : String(v);
+        if(dialect === 'Hive' || dialect === 'MaxCompute'){
+            return text.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        }
+        if(dialect === 'MYSQL' || dialect === 'Doris'){
+            text = text.replace(/\\/g, '\\\\');
+        }
+        return text.replace(/'/g, "''");
+    };
+    let noteText = function(o){
+        return [o.defName, o.comment].filter(function(v){ return !blank(v); }).join(';');
+    };
+    let q = function(name){
+        if(dialect === 'MYSQL' || dialect === 'Doris' || dialect === 'Hive'){ return '`' + name + '`'; }
+        return dialect === 'SQLServer' ? '[' + name + ']' : name;
+    };
+    let tq = function(name){ return dialect === 'SQLServer' ? '[dbo].[' + name + ']' : name; };
+    let cols = function(names){ return names.map(q).join(','); };
+    let typeText = function(f){
+        let type = f.type || f.dbType || '';
+        let len = parseInt(f.len, 10);
+        let scale = parseInt(f.scale, 10);
+        let size = len > 0 ? '(' + len + (scale > 0 ? ',' + scale : '') + ')' : '';
+        if(dialect === 'Hive'){
+            type = type.toLowerCase();
+            if(['varchar','char','text','datetime'].indexOf(type) >= 0){ return 'string'; }
+            if(['bit','integer','mediumint','tinyint unsigned'].indexOf(type) >= 0){ return 'int'; }
+            if(type === 'int unsigned'){ return 'bigint'; }
+            if(type === 'double' && size){ return 'decimal' + size; }
+            return type === 'decimal' ? type + size : type;
+        }
+        if(dialect === 'MaxCompute'){
+            return type.toUpperCase() === 'DECIMAL' ? type + size : type;
+        }
+        return type + size;
+    };
+    let notNull = function(f){ return !!(f.notNull || f.primaryKey); };
+    let defText = function(f){ return blank(f.defaultValue) ? '' : String(f.defaultValue); };
+    let show = function(v){ return blank(v) ? '空' : String(v); };
+    let varNo = 0;
+
+    /* SQLServer 的约束名由系统生成，需要先查出名称再删除 */
+    let dropMsConstraint = function(table, from, where){
+        varNo += 1;
+        let v = '@csm_sql_' + varNo;
+        return "DECLARE " + v + " NVARCHAR(MAX) = N''; SELECT " + v + " = N'ALTER TABLE " + tq(table)
+            + " DROP CONSTRAINT [' + k.name + N']' FROM " + from + " WHERE k.parent_object_id = OBJECT_ID(N'"
+            + tq(table) + "')" + where + "; IF " + v + " <> N'' EXEC sp_executesql " + v;
+    };
+    let dropMsDefault = function(table, column){
+        return dropMsConstraint(table, 'sys.default_constraints k JOIN sys.columns c ON c.object_id = k.parent_object_id AND c.column_id = k.parent_column_id',
+            " AND c.name = N'" + esc(column) + "'");
+    };
+    let msComment = function(table, column, text){
+        let target = "'SCHEMA', N'dbo', 'TABLE', N'" + esc(table) + "'" + (column ? ", 'COLUMN', N'" + esc(column) + "'" : '');
+        let minor = column ? "COLUMNPROPERTY(OBJECT_ID(N'" + tq(table) + "'), N'" + esc(column) + "', 'ColumnId')" : '0';
+        return "IF EXISTS (SELECT 1 FROM sys.extended_properties WHERE major_id = OBJECT_ID(N'" + tq(table)
+            + "') AND minor_id = " + minor + " AND name = N'MS_Description') EXEC sp_updateextendedproperty 'MS_Description', N'"
+            + esc(text) + "', " + target + " ELSE EXEC sp_addextendedproperty 'MS_Description', N'" + esc(text) + "', " + target;
+    };
+
+    let indexDDL = function(table, index){
+        let names = (index.fields || []).map(function(f){ return f.fieldDefKey; }).filter(function(n){ return !blank(n); });
+        if(names.length === 0){ return ''; }
+        return 'CREATE ' + (index.unique ? 'UNIQUE ' : '') + 'INDEX ' + index.defKey + ' ON ' + tq(table) + '(' + cols(names) + ')';
+    };
+    let noIndex = ['Hive','MaxCompute','Doris'].indexOf(dialect) >= 0;
+
+    let mysqlColumn = function(f){
+        let text = q(f.defKey) + ' ' + typeText(f) + (notNull(f) ? ' NOT NULL' : ' NULL');
+        if(f.autoIncrement){
+            text += ' AUTO_INCREMENT';
+        }else if(defText(f)){
+            text += ' DEFAULT ' + defText(f);
+        }
+        return text + " COMMENT '" + esc(noteText(f)) + "'";
+    };
+
+    let renderUpdate = function(entity){
+        let d = entity.data;
+        let t = d.baseInfo.defKey;
+        let base = d.baseChanged;
+        let out = [];
+        let manual = [];
+        let push = function(sql){ if(sql){ out.push(sql + ';'); } };
+        let hand = function(text){
+            let line = '-- 【需人工处理】' + text;
+            if(manual.indexOf(line) < 0){ manual.push(line); }
+        };
+        let alter = 'ALTER TABLE ' + tq(t) + ' ';
+        let added = d.fieldAdded || [];
+        let removed = d.fieldRemoved || [];
+        let modified = d.fieldModified || [];
+        let pk = d.pkChanged;
+
+        /* 1. 表名与表注释 */
+        if(base && base.before.defKey !== base.after.defKey){
+            let old = base.before.defKey;
+            if(dialect === 'SQLServer'){
+                push("EXEC sp_rename '" + tq(old) + "', '" + t + "'");
+            }else if(dialect === 'DB2'){
+                push('RENAME TABLE ' + old + ' TO ' + t);
+            }else if(dialect === 'Doris'){
+                push('ALTER TABLE ' + old + ' RENAME ' + t);
+            }else{
+                push('ALTER TABLE ' + old + ' RENAME TO ' + t);
+            }
+        }
+        if(base && noteText(base.before) !== noteText(base.after)){
+            let text = noteText(base.after);
+            if(dialect === 'MYSQL'){
+                push(alter + "COMMENT = '" + esc(text) + "'");
+            }else if(dialect === 'Doris'){
+                push(alter + "MODIFY COMMENT '" + esc(text) + "'");
+            }else if(dialect === 'Hive'){
+                push(alter + "SET TBLPROPERTIES ('comment' = '" + esc(text) + "')");
+            }else if(dialect === 'MaxCompute'){
+                push(alter + "SET COMMENT '" + esc(text) + "'");
+            }else if(dialect === 'SQLServer'){
+                push(msComment(t, '', text));
+            }else if(dialect !== 'SQLite'){
+                push('COMMENT ON TABLE ' + t + " IS '" + esc(text) + "'");
+            }
+        }
+
+        /* 2. 先删除旧索引 */
+        let renamed = {};
+        modified.forEach(function(m){ renamed[m.before.defKey] = m.after.defKey; });
+        let sameIndex = function(b, a){
+            let names = function(index, map){
+                return (index.fields || []).map(function(f){ return (map && map[f.fieldDefKey]) || f.fieldDefKey; }).join(',');
+            };
+            return b.defKey === a.defKey && !!b.unique === !!a.unique && names(b, renamed) === names(a);
+        };
+        let indexModified = (d.indexModified || []).filter(function(i){ return !sameIndex(i.before, i.after); });
+        let oldIndexes = (d.indexRemoved || []).concat(indexModified.map(function(i){ return i.before; }));
+        let newIndexes = indexModified.map(function(i){ return i.after; }).concat(d.indexAdded || []);
+        if(noIndex){
+            if(oldIndexes.length + newIndexes.length > 0){
+                hand('表 ' + t + ' 的索引有变更，' + dialect + ' 不生成通用索引语句');
+            }
+        }else{
+            oldIndexes.forEach(function(i){
+                push('DROP INDEX ' + i.defKey + (dialect === 'MYSQL' || dialect === 'SQLServer' ? ' ON ' + tq(t) : ''));
+            });
+        }
+
+        /* 3. 删除旧主键（MYSQL 与字段变更合并到同一条语句） */
+        let pkText = pk ? '表 ' + t + ' 的主键由 (' + pk.before.join(',') + ') 改为 (' + pk.after.join(',') + ')' : '';
+        let addPk = !!(pk && pk.after.length > 0);
+        if(pk && ['SQLite','Hive','MaxCompute','Doris'].indexOf(dialect) >= 0){
+            hand(pkText + '，' + dialect + ' 不支持直接修改，需要重建表');
+            addPk = false;
+        }else if(pk && pk.before.length > 0){
+            if(isPg){
+                push(alter + 'DROP CONSTRAINT ' + ((base && base.before.defKey) || t) + '_pkey');
+                hand('上面按默认约束名删除主键，如果建表时自定义过主键约束名，请替换');
+            }else if(dialect === 'ORACLE' || dialect === 'DB2'){
+                push(alter + 'DROP PRIMARY KEY');
+            }else if(dialect === 'SQLServer'){
+                push(dropMsConstraint(t, 'sys.key_constraints k', " AND k.type = 'PK'"));
+            }else if(isOra){
+                hand(pkText + '，请查出主键约束名后先执行 DROP CONSTRAINT，再新建主键');
+                addPk = false;
+            }
+        }
+
+        /* 4. 修改字段 */
+        let clauses = [];
+        let rebuild = [];
+        modified.forEach(function(m){
+            let b = m.before || {};
+            let a = m.after || {};
+            let c = q(a.defKey);
+            let nameChanged = b.defKey !== a.defKey;
+            let typeChanged = typeText(b) !== typeText(a);
+            let defChanged = defText(b) !== defText(a);
+            let nullChanged = notNull(b) !== notNull(a);
+            let autoChanged = !!b.autoIncrement !== !!a.autoIncrement;
+            let noteChanged = noteText(b) !== noteText(a);
+            if(!nameChanged && !typeChanged && !defChanged && !nullChanged && !autoChanged && !noteChanged){ return; }
+            if(dialect === 'MYSQL'){
+                clauses.push((nameChanged ? 'CHANGE COLUMN ' + q(b.defKey) + ' ' : 'MODIFY COLUMN ') + mysqlColumn(a));
+                return;
+            }
+            if(autoChanged){
+                hand('字段 ' + t + '.' + a.defKey + (a.autoIncrement ? ' 改为自增' : ' 取消自增') + '，请按数据库版本手工处理');
+            }
+            if(dialect === 'Hive'){
+                if(nameChanged || typeChanged || noteChanged){
+                    push(alter + 'CHANGE COLUMN ' + q(b.defKey) + ' ' + c + ' ' + typeText(a) + " COMMENT '" + esc(noteText(a)) + "'");
+                }
+                if(defChanged || nullChanged){
+                    hand('字段 ' + t + '.' + a.defKey + ' 的非空或默认值有变更，Hive 建表语句不维护这类约束');
+                }
+                return;
+            }
+            if(dialect === 'MaxCompute'){
+                if(nameChanged || typeChanged || noteChanged){
+                    push(alter + 'CHANGE COLUMN ' + b.defKey + ' ' + a.defKey + ' ' + typeText(a) + " COMMENT '" + esc(noteText(a)) + "'");
+                }
+                if(nullChanged && !notNull(a)){ push(alter + 'CHANGE COLUMN ' + a.defKey + ' NULL'); }
+                if(defChanged || (nullChanged && notNull(a))){
+                    hand('字段 ' + t + '.' + a.defKey + ' 需要设置非空或修改默认值，MaxCompute 不支持直接修改');
+                }
+                return;
+            }
+            if(dialect === 'Doris'){
+                if(nameChanged){ push(alter + 'RENAME COLUMN ' + q(b.defKey) + ' ' + c); }
+                if(typeChanged || (nullChanged && !notNull(a))){
+                    push(alter + 'MODIFY COLUMN ' + c + ' ' + typeText(a) + (notNull(a) && notNull(b) ? ' NOT NULL' : ' NULL') + " COMMENT '" + esc(noteText(a)) + "'");
+                }else if(noteChanged){
+                    push(alter + 'MODIFY COLUMN ' + c + " COMMENT '" + esc(noteText(a)) + "'");
+                }
+                if(defChanged || (nullChanged && notNull(a))){
+                    hand('字段 ' + t + '.' + a.defKey + ' 需要设置非空或修改默认值，Doris 不支持直接修改');
+                }
+                return;
+            }
+            if(nameChanged){
+                push(dialect === 'SQLServer'
+                    ? "EXEC sp_rename '" + tq(t) + ".[" + b.defKey + "]', '" + a.defKey + "', 'COLUMN'"
+                    : alter + 'RENAME COLUMN ' + b.defKey + ' TO ' + a.defKey);
+            }
+            if(dialect === 'SQLite'){
+                if(typeChanged || defChanged || nullChanged){ rebuild.push(a.defKey); }
+                return;
+            }
+            if(isPg){
+                let col = alter + 'ALTER COLUMN ' + a.defKey + ' ';
+                if((typeChanged || defChanged) && defText(b)){ push(col + 'DROP DEFAULT'); }
+                if(typeChanged){ push(col + 'TYPE ' + typeText(a) + ' USING ' + a.defKey + '::' + typeText(a)); }
+                if((typeChanged || defChanged) && defText(a)){ push(col + 'SET DEFAULT ' + defText(a)); }
+                if(nullChanged){ push(col + (notNull(a) ? 'SET NOT NULL' : 'DROP NOT NULL')); }
+            }else if(isOra){
+                /* 主键自带的非空由主键约束管理，这里只处理显式的非空 */
+                let nn = !!b.notNull !== !!a.notNull;
+                if(typeChanged || defChanged || nn){
+                    push(alter + 'MODIFY ' + a.defKey + ' ' + typeText(a) + (defChanged ? ' DEFAULT ' + (defText(a) || 'NULL') : '')
+                        + (nn ? (a.notNull ? ' NOT NULL' : ' NULL') : ''));
+                }
+            }else if(dialect === 'DB2'){
+                let col = alter + 'ALTER COLUMN ' + a.defKey + ' ';
+                if(typeChanged){ push(col + 'SET DATA TYPE ' + typeText(a)); }
+                if(defChanged){ push(col + (defText(a) ? 'SET DEFAULT ' + defText(a) : 'DROP DEFAULT')); }
+                if(nullChanged){ push(col + (notNull(a) ? 'SET NOT NULL' : 'DROP NOT NULL')); }
+                if(typeChanged || nullChanged){ hand('DB2 修改字段后，继续写入前可能需要执行 REORG TABLE ' + t); }
+            }else if(dialect === 'SQLServer'){
+                if((typeChanged || defChanged) && defText(b)){ push(dropMsDefault(t, a.defKey)); }
+                if(typeChanged || nullChanged){
+                    push(alter + 'ALTER COLUMN ' + c + ' ' + typeText(a) + (notNull(a) ? ' NOT NULL' : ' NULL'));
+                }
+                if((typeChanged || defChanged) && defText(a)){ push(alter + 'ADD DEFAULT ' + defText(a) + ' FOR ' + c); }
+            }
+            if(noteChanged){
+                push(dialect === 'SQLServer' ? msComment(t, a.defKey, noteText(a))
+                    : 'COMMENT ON COLUMN ' + t + '.' + a.defKey + " IS '" + esc(noteText(a)) + "'");
+            }
+        });
+        if(rebuild.length > 0){
+            hand('字段 ' + t + '.(' + rebuild.join(',') + ') 的类型、非空或默认值有变更，SQLite 需要新建表、导入数据后替换原表');
+        }
+
+        /* 5. 添加字段 */
+        added.forEach(function(f){
+            let def = defText(f) ? ' DEFAULT ' + defText(f) : '';
+            let nn = notNull(f) ? ' NOT NULL' : '';
+            if(dialect === 'MYSQL'){
+                clauses.push('ADD COLUMN ' + mysqlColumn(f)
+                    + (f.index > 0 && f.afterFieldKey ? ' AFTER ' + q(f.afterFieldKey) : (f.index === 0 ? ' FIRST' : '')));
+                return;
+            }
+            if(dialect === 'Hive' || dialect === 'MaxCompute'){
+                push(alter + 'ADD COLUMNS (' + q(f.defKey) + ' ' + typeText(f) + " COMMENT '" + esc(noteText(f)) + "')");
+                if(dialect === 'MaxCompute' && (nn || def)){
+                    hand('新增字段 ' + t + '.' + f.defKey + ' 的非空和默认值不能随 ADD COLUMNS 设置');
+                }
+                return;
+            }
+            if(dialect === 'Doris'){
+                push(alter + 'ADD COLUMN ' + q(f.defKey) + ' ' + typeText(f) + nn + def + " COMMENT '" + esc(noteText(f)) + "'"
+                    + (f.index > 0 && f.afterFieldKey ? ' AFTER ' + q(f.afterFieldKey) : ''));
+                return;
+            }
+            if(dialect === 'SQLite' && nn && !def){
+                hand('新增字段 ' + t + '.' + f.defKey + ' 为非空但没有默认值，SQLite 不允许直接添加');
+                return;
+            }
+            let body = typeText(f) + def + nn;
+            if(f.autoIncrement){
+                if(isPg){ body = 'SERIAL' + nn; }
+                if(dialect === 'ORACLE'){ body = 'NUMBER(11) GENERATED BY DEFAULT AS IDENTITY'; }
+                if(dialect === 'DM' || dialect === 'SQLServer'){ body = 'INT IDENTITY(1,1)' + nn; }
+                if(['DB2','SQLite','GBase'].indexOf(dialect) >= 0){
+                    hand('新增字段 ' + t + '.' + f.defKey + ' 设置了自增，' + dialect + ' 不能随新增字段设置，这里按普通字段生成');
+                }
+            }
+            push(alter + (isOra || dialect === 'SQLServer' ? 'ADD ' : 'ADD COLUMN ') + q(f.defKey) + ' ' + body);
+            if(noteText(f) && dialect !== 'SQLite'){
+                push(dialect === 'SQLServer' ? msComment(t, f.defKey, noteText(f))
+                    : 'COMMENT ON COLUMN ' + t + '.' + f.defKey + " IS '" + esc(noteText(f)) + "'");
+            }
+        });
+
+        /* 6. 新主键 */
+        if(dialect === 'MYSQL'){
+            if(pk && pk.before.length > 0){ clauses.push('DROP PRIMARY KEY'); }
+            if(addPk){ clauses.push('ADD PRIMARY KEY (' + cols(pk.after) + ')'); }
+        }else if(addPk){
+            push(alter + 'ADD PRIMARY KEY (' + cols(pk.after) + ')');
+        }
+
+        /* 7. 删除字段 */
+        if(removed.length > 0 && dialect === 'Hive'){
+            hand('表 ' + t + ' 需要删除字段 ' + removed.map(function(f){ return f.defKey; }).join(',') + '，Hive 请使用 REPLACE COLUMNS 重新声明保留的字段');
+        }else{
+            removed.forEach(function(f){
+                if(dialect === 'MYSQL'){ clauses.push('DROP COLUMN ' + q(f.defKey)); return; }
+                if(dialect === 'SQLServer' && defText(f)){ push(dropMsDefault(t, f.defKey)); }
+                push(alter + (dialect === 'MaxCompute' ? 'DROP COLUMNS ' : 'DROP COLUMN ') + q(f.defKey));
+            });
+        }
+        if(clauses.length > 0){ push('ALTER TABLE ' + t + '\n    ' + clauses.join(',\n    ')); }
+
+        /* 8. 新索引 */
+        if(!noIndex){ newIndexes.forEach(function(i){ push(indexDDL(t, i)); }); }
+
+        /* 9. 扩展属性没有通用语法，只提示不静默跳过 */
+        (d.propModified || []).forEach(function(p){
+            hand('表 ' + t + ' 的扩展属性 [' + p.after.key + '] 由 ' + show(p.before.value) + ' 改为 ' + show(p.after.value));
+        });
+        (d.propAdded || []).filter(function(p){ return !blank(p.value); }).forEach(function(p){
+            hand('表 ' + t + ' 新增扩展属性 [' + p.key + '] = ' + p.value);
+        });
+        (d.propRemoved || []).filter(function(p){ return !blank(p.value); }).forEach(function(p){
+            hand('表 ' + t + ' 删除扩展属性 [' + p.key + ']，原值为 ' + p.value);
+        });
+        if(out.length + manual.length === 0){ return ''; }
+        return '/* --------------- 修改表 --------------- */\n-- 修改表：' + t + '[' + (d.baseInfo.defName || '') + ']\n'
+            + out.concat(manual).join('\n');
+    };
+
+    let pick = function(type, opt){
+        return it.changes.filter(function(row){ return row.type === type && row.opt === opt; });
+    };
+    let renderAll = function(){
+        let parts = [];
+        pick('entity', 'add').forEach(function(row){
+            /* 增量脚本不应删除数据库里的同名表，去掉建表模板自带的 DROP TABLE */
+            let sql = it.func.createDDL(row.data, 'entity').replace(/^\s*(IF\s+EXISTS\s*\([^;]*\)\s*)?DROP\s+TABLE\s[^;]*;\s*/i, '');
+            let indexes = noIndex ? [] : (row.data.indexes || []).map(function(i){ return indexDDL(row.data.defKey, i); }).filter(Boolean);
+            parts.push(['/* --------------- 创建表 --------------- */', sql.trim()]
+                .concat(indexes.map(function(s){ return s + ';'; })).join('\n'));
+        });
+        pick('entity', 'delete').forEach(function(row){
+            let sql = it.func.dropDDL(row.data, 'entity').trim();
+            if(!sql || sql.charAt(0) === '#'){ sql = 'DROP TABLE ' + tq(row.data.defKey) + ';'; }
+            parts.push('/* --------------- 删除表 --------------- */\n' + sql);
+        });
+        pick('entity', 'update').forEach(function(row){ parts.push(renderUpdate(row)); });
+        it.changes.filter(function(row){ return row.type === 'view'; }).forEach(function(row){
+            let name = row.data.defKey || (row.data.baseInfo || {}).defKey;
+            let action = row.opt === 'add' ? '新增' : (row.opt === 'delete' ? '删除' : '修改');
+            parts.push('-- 【需人工处理】视图 ' + name + ' 有变更（' + action + '），增量脚本不包含视图');
+        });
+        return parts.filter(Boolean).join('\n$blankline\n');
+    };
+}}{{=renderAll()}}

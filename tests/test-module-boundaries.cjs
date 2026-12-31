@@ -610,6 +610,7 @@ const data = load('src/lib/datasource_util.js', {
   './subscribe': {}, './utils': util,
   './event_tool': {}, './concept_logical_links': conceptLinks,
   './quality/projectMetadata': projectMetadata, './metrics/persistence': metricPersistence,
+  './template/upgradeBuiltin': {upgradeBuiltin: d => d},
   './drawing_persistence': {drawingPersistence: {isSaved: () => true}},
 });
 

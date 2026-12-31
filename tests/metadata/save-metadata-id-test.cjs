@@ -92,6 +92,7 @@ const loadRealDatasourceUtil = () => {
     './template/教学管理系统.pdma.json': readJson('src/lib/template/教学管理系统.pdma.json'),
     './subscribe': {}, './utils': util, './event_tool': {}, './concept_logical_links': conceptLinks,
     './quality/projectMetadata': projectMetadata, './metrics/persistence': metricPersistence,
+    './template/upgradeBuiltin': {upgradeBuiltin: d => d},
     './drawing_persistence': {drawingPersistence: {isSaved: () => true}},
   });
   return realDatasourceUtil;
@@ -104,6 +105,7 @@ const setup = (options = {}) => {
   const notices = [];
   const hooks = {beforeSaveResolves: null, saveAsPath: '/p/new.pdma.json', fsFail: {}};
   const deleted = [];
+  const failures = [];
   let uuidCount = 0;
   Math.uuid = () => {
     uuidCount += 1;
@@ -132,6 +134,10 @@ const setup = (options = {}) => {
   const middle = {
     saveJsonPromise: async (file, data) => { record(file, typeof data === 'string' ? JSON.parse(data) : data); },
     openFileOrDirPath: async () => '/p',
+    openProjectFilePath: async (message) => {
+      if (hooks.pickError) throw new Error(message);
+      return INFO;
+    },
     ensureDirectoryExistence: () => {},
     dirSplicing: (dir, name) => path.posix.join(dir, name),
     fileExists: file => disk.has(file),
@@ -161,7 +167,10 @@ const setup = (options = {}) => {
     '../../lib/middle': middle,
     '../common': {
       openLoading: () => ({type: 'OPEN_LOADING'}),
-      closeLoading: () => ({type: 'CLOSE_LOADING'}),
+      closeLoading: (status, result) => {
+        if (status === 'FAIL') failures.push(result);
+        return {type: 'CLOSE_LOADING'};
+      },
       optReset: () => ({type: 'OPT_RESET'}),
       STATUS: ['', 'SUCCESS', 'FAIL'],
     },
@@ -170,15 +179,15 @@ const setup = (options = {}) => {
       removeHistory: () => () => {},
       updateHistory: (oldHistory, newHistory, cb) => () => cb && cb(),
     },
-    '../../lang': {},
+    '../../lang': {zh: {invalidProjectFile: '无效文件', invalidProjectData: '无效工程'}},
     '../../../profile': {projectSuffix: 'pdma'},
     '../../lib/template/empty': EMPTY_TEMPLATE,
     '../../../package': {version: '0.0.0-test'},
     '../../lib/datasource_util': options.realDatasourceUtil
-      ? loadRealDatasourceUtil() : {reduceProject: d => d, transformationData: d => d},
+      ? loadRealDatasourceUtil() : {reduceProject: d => d, transformationData: d => d,
+        needsMigration: () => false, isProjectData: d => !!d?.version},
     '../../lib/cache': {setMemoryCache: () => {}},
     '../../lib/template': {},
-    '../../lib/update': {compareVersion: () => 0},
     '../../lib/variable': {EDIT: 'edit', READING: 'reading'},
     '../../lib/Math': {},
     '../../lib/metadata': metadata,
@@ -190,7 +199,7 @@ const setup = (options = {}) => {
     },
   });
   const reducer = evalModule('src/reducers/core/index.js', {'../../actions/core': actions}).default;
-  let state = {core: {}};
+  let state = {core: {}, config: {data: [{lang: 'zh'}]}};
   const getState = () => state;
   const dispatch = (action) => {
     if (typeof action === 'function') return action(dispatch, getState);
@@ -207,7 +216,7 @@ const setup = (options = {}) => {
     return raw == null ? null : JSON.parse(raw).meta.projectId;
   };
   return {
-    actions, dispatch, getState, save, disk, files, notices, hooks, sidecarId, deleted,
+    actions, dispatch, getState, save, disk, files, notices, hooks, sidecarId, deleted, failures,
     uuidCalls: () => uuidCount,
   };
 };
@@ -537,6 +546,43 @@ test('readProject（真实 transformationData）：保存过的指标库可重�
   assert.deepEqual(Object.keys(opened).sort(), Object.keys(file).sort());
   assert.deepEqual(opened, {...clone(file), version: '0.5.0'});
   assert.equal(env.getState().core.info, INFO);
+});
+
+test('readProject（真实 transformationData）：CS-M 自己保存的数据项目可重新打开，不重复执行旧版迁移', async () => {
+  const env = setup({realDatasourceUtil: true});
+  // CS-M 保存时写入应用版本（0.x / 1.x），不是 PDManer 的 3.x、4.x 文件版本
+  for (const version of ['0.4.0', '0.5.0', '1.0.0']) {
+    const saved = {...clone(EMPTY_TEMPLATE), name: '订单', version, metadataId: 'M1',
+      entities: [{id: 'E1', type: 'P', defKey: 't_order', defName: '订单', headers: [],
+        sysProps: {nameTemplate: '{defKey}'}, indexes: [], correlations: [],
+        fields: [{id: 'F1', defKey: 'id', domain: null, comment: null, baseType: 'B1'}]}]};
+    env.disk.set(INFO, [clone(saved)]);
+    env.dispatch(env.actions.close());
+    env.dispatch(env.actions.readProject(INFO, 'open', env.getState, 'type'));
+    await flush();
+    assert.deepEqual(env.failures, [], version);
+    const opened = env.getState().core.data;
+    assert.deepEqual(opened.entities, saved.entities, `${version} 表结构不变`);
+    assert.deepEqual(opened.profile.dataTypeSupports, saved.profile.dataTypeSupports, `${version} 数据库类型不变`);
+  }
+});
+
+test('openProject：选中的文件无效时把错误交给全局弹窗，不能静默', async () => {
+  const env = setup({realDatasourceUtil: true});
+  env.hooks.pickError = true;
+  env.dispatch(env.actions.openProject('open', 'type'));
+  await flush();
+  assert.deepEqual(env.failures.map(e => e.message), ['无效文件']);
+  // 是 json 但不是工程（旁路元数据文件、普通配置等）
+  env.hooks.pickError = false;
+  for (const data of [{meta: {}, tables: []}, {version: '1.0.0', name: 'npm'}, [1], null]) {
+    env.failures.length = 0;
+    env.disk.set(INFO, [data]);
+    env.dispatch(env.actions.openProject('open', 'type'));
+    await flush();
+    assert.deepEqual(env.failures.map(e => e.message), ['无效工程'], JSON.stringify(data));
+    assert.equal(env.getState().core.data, undefined);
+  }
 });
 
 test('readProject（真实 transformationData）：数据项目照旧执行旧版迁移', async () => {

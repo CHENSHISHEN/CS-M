@@ -165,6 +165,66 @@ export const getMessageByChanges = (changes, dataSource, lang) => {
   }
 };
 
+// 主键变更：按字段 id 比较，单纯改字段名不算主键变更
+const calcPkChanged = (currentFields = [], preFields = [], key = 'id', name = 'defKey') => {
+  const pick = fields => fields.filter(f => f.primaryKey);
+  const current = pick(currentFields);
+  const pre = pick(preFields);
+  if (current.length === pre.length && current.every(c => pre.some(p => p[key] === c[key]))) {
+    return null;
+  }
+  return {before: pre.map(f => f[name]), after: current.map(f => f[name])};
+};
+
+// 库里读到的默认值和模型里的写法不同（引号、类型转换、括号、数值精度），归一化后再比较
+const normalizeDefault = (field) => {
+  if (field.autoIncrement) return '';
+  let value = field.defaultValue === null || field.defaultValue === undefined
+    ? '' : String(field.defaultValue).trim();
+  if (/^nextval\(/i.test(value)) return '';
+  value = value.replace(/::[\w\s."[\]]+(\([\d,\s]*\))?$/, '').trim();
+  while (/^\([\s\S]*\)$/.test(value)) value = value.slice(1, -1).trim();
+  const quoted = /^N?'([\s\S]*)'$/i.exec(value);
+  if (quoted) value = quoted[1].replace(/''/g, "'");
+  if (value !== '' && /^[+-]?\d+(\.\d+)?$/.test(value)) return String(Number(value));
+  if (quoted) return value;
+  value = value.toLocaleLowerCase();
+  if (value === 'null') return '';
+  if (/^(now\(\)|current_timestamp(\(\d*\))?|sysdate|getdate\(\)|localtimestamp(\(\d*\))?)$/.test(value)) {
+    return 'current_timestamp';
+  }
+  return value;
+};
+
+// 只用于比较的字段：一侧没有提供某个属性（如自定义元数据）时，不当作差异
+const alignFields = (fields, others) => {
+  const unknown = v => v === null || v === undefined;
+  return fields.map((f) => {
+    const other = others.find(o => o.defKey === f.defKey) || f;
+    const bool = (name, calc) => (unknown(other[name]) ? null : calc);
+    return {
+      ...f,
+      defName: f.defName || '',
+      comment: f.comment || '',
+      primaryKey: bool('primaryKey', !!f.primaryKey),
+      // 主键在库里总是非空
+      notNull: bool('notNull', !!(f.notNull || f.primaryKey)),
+      defaultValue: 'defaultValue' in other ? normalizeDefault(f) : null,
+    };
+  });
+};
+const symmetricAlign = (current, pre) => {
+  // 任一侧缺失的属性，两侧都置为 null
+  const c = alignFields(current, pre);
+  const p = alignFields(pre, current);
+  const names = ['primaryKey', 'notNull', 'defaultValue'];
+  const blank = (list, others) => list.map((f) => {
+    const other = others.find(o => o.defKey === f.defKey);
+    return names.reduce((r, n) => (other && other[n] === null ? {...r, [n]: null} : r), f);
+  });
+  return [blank(c, p), blank(p, c)];
+};
+
 export const simplePackageChanges = (currentDataSource, preDataSource, db, needRefactor) => {
   const setNull = (data) => {
     if (data.length > 0) {
@@ -198,16 +258,21 @@ export const simplePackageChanges = (currentDataSource, preDataSource, db, needR
         defKey: d.defKey?.toLocaleLowerCase(),
         originDefKey: d.defKey,
         fields,
-        indexes: id2FieldDefKey(d.indexes, fields),
+        indexes: id2FieldDefKey(d.indexes, d.fields || []),
       }
     })
+  };
+  // dbType 默认按工程默认数据库转换，比对时要跟随所连接的数据库
+  const transformField = (f, source, code) => {
+    const temp = _transform(f, source, code);
+    return {...f, ...temp, dbType: temp.type || f.type};
   };
   const currentDb = db || _.get(currentDataSource, 'profile.default.db', currentDataSource.profile?.dataTypeSupports[0]?.id);
   const currentData = ignoreCase(currentDataSource.entities.map(e => {
     return {
       ...e,
       fields: (e.fields || [])
-          .map(f => ({...f, ..._transform(f, currentDataSource, currentDb)}))
+          .map(f => transformField(f, currentDataSource, currentDb))
     }
   }));
   const currentDbData = currentDataSource.profile?.dataTypeSupports?.filter(d => d.id === currentDb)[0];
@@ -217,7 +282,7 @@ export const simplePackageChanges = (currentDataSource, preDataSource, db, needR
     return {
       ...e,
       fields: (e.fields || [])
-          .map(f => ({...f, ..._transform(f, preDataSource,  preDb)}))
+          .map(f => transformField(f, preDataSource, preDb))
     }
   }) : preDataSource.entities);
   const type = 'entity';
@@ -251,14 +316,18 @@ export const simplePackageChanges = (currentDataSource, preDataSource, db, needR
         }
       }
       // 2.字段调整
-      const fieldsChange = compareArray(cData.fields, pData.fields, 'field',
-          ['defName', 'comment', 'type', 'len', 'scale'], [], 'defKey');
+      const [cFields, pFields] = symmetricAlign(cData.fields, pData.fields);
+      const fieldsChange = compareArray(cFields, pFields, 'field',
+          ['defName', 'comment', 'type', 'len', 'scale', 'primaryKey', 'notNull', 'defaultValue'], [], 'defKey');
+      const known = list => list.every(f => f.primaryKey !== null);
+      const pkChanged = known(cFields) && known(pFields)
+        ? calcPkChanged(cData.fields, pData.fields, 'defKey', 'originDefKey') : null;
       if (fieldsChange.length > 0) {
         fieldChanged = {
           fieldAdded: setNull(fieldsChange.filter(c => c.opt === 'add').map(c => {
-            const index = cData.fields.findIndex(f => f.id === c.data.id);
+            const index = cData.fields.findIndex(f => f.defKey === c.data.defKey);
             return {
-              ...c.data,
+              ...cData.fields[index],
               index,
               defKey: c.data.originDefKey,
               type: c.data.originType,
@@ -267,7 +336,7 @@ export const simplePackageChanges = (currentDataSource, preDataSource, db, needR
             }
           })),
           fieldRemoved: setNull(fieldsChange.filter(c => c.opt === 'delete').map(c => ({
-            ...c.data,
+            ...pData.fields.find(f => f.defKey === c.data.defKey),
             defKey: c.data.originDefKey,
             type: c.data.originType,
           }))),
@@ -276,17 +345,22 @@ export const simplePackageChanges = (currentDataSource, preDataSource, db, needR
             const cF = (cData.fields || [])[cFIndex];
             const pFIndex = (pData.fields || []).findIndex(f => f.defKey === c.data.defKey);
             const pF =  (pData.fields || [])[pFIndex];
+            // 部分数据库读不到自增信息，任一侧标记自增就保留，避免 MODIFY 时丢掉自增
+            const autoIncrement = !!(cF.autoIncrement || pF.autoIncrement);
             return {
               ...c.data,
               defKey: cF.originDefKey || c.defKey,
+              // 只是大小写不同的字段名不算改名，两侧都用库里的写法
               after: {
                 ...cF,
-                ...c.data.after,
+                defKey: pF.originDefKey,
+                autoIncrement,
                 type: cF.originType,
               },
               before: {
                 ...pF,
-                ...c.data.before,
+                defKey: pF.originDefKey,
+                autoIncrement,
                 type: pF.originType,
               }
             }
@@ -299,6 +373,8 @@ export const simplePackageChanges = (currentDataSource, preDataSource, db, needR
           opt: 'update',
           data: {
             id: cData.id,
+            preDefKey: pData.originDefKey,
+            pkChanged,
             baseInfo: _.pick({
               ...cData,
               defKey: cData.originDefKey
@@ -322,6 +398,7 @@ export const simplePackageChanges = (currentDataSource, preDataSource, db, needR
               type: f.originType,
             })),
             newIndexes: cData.indexes || [],
+            preFields: pData.fields || [],
           },
         });
       }
@@ -451,13 +528,13 @@ export const packageChanges = (currentDataSource, preDataSource, db) => {
             })),
             propModified: setNull(propsChange.filter(c => c.opt === 'update').map(c => {
               return {
-               before: {
-                 key: c.data,
-                 value: cData.properties[c.data],
-               },
-                after: {
+                before: {
                   key: c.data,
                   value: pData.properties[c.data],
+                },
+                after: {
+                  key: c.data,
+                  value: cData.properties[c.data],
                 }
               };
             })),
@@ -483,55 +560,8 @@ export const packageChanges = (currentDataSource, preDataSource, db) => {
           return compareArray(c, p, type);
         });
         if (indexChange.length > 0) {
-          const calcIndexField = (fields) => {
-            const allFields = cData.fields?.concat(preData.fields || []) || [];
-            return fields.map(c => {
-              if (c.opt !== 'update') {
-                return {
-                  ...c.data,
-                  fields: allFields.map(a => {
-                    const fI = c.data?.fields?.findIndex(f => a.id === f.fieldDefKey);
-                    if(fI > -1) {
-                      return {
-                        ...c.data.fields[fI],
-                        fieldDefKey: a.defKey
-                      }
-                    }
-                    return null;
-                  }).filter((f) => !!f)
-                }
-              }
-              return {
-                ...c.data,
-                after: {
-                  ...c.data.after,
-                  fields: allFields.map(a => {
-                    const fI = c.data?.after?.fields?.findIndex(f => a.id === f.fieldDefKey);
-                    if(fI > -1) {
-                      return {
-                        ...c.data.after.fields[fI],
-                        fieldDefKey: a.defKey
-                      }
-                    }
-                    return null;
-                  }).filter((f) => !!f)
-                },
-                before: {
-                  ...c.data.before,
-                  fields: allFields.map(a => {
-                    const fI = c.data?.before?.fields?.findIndex(f => a.id === f.fieldDefKey);
-                    if(fI > -1) {
-                      return {
-                        ...c.data.before.fields[fI],
-                        fieldDefKey: a.defKey
-                      }
-                    }
-                    return null;
-                  }).filter((f) => !!f)
-                },
-              }
-            })
-          }
+          // 索引字段在 refactorData 中已经由 id 换成字段代码，并保持索引自己的字段顺序
+          const calcIndexField = list => list.map(c => c.data);
           indexChanged = {
             indexAdded: setNull(calcIndexField(indexChange.filter(c => c.opt === 'add'))),
             indexRemoved: setNull(calcIndexField(indexChange.filter(c => c.opt === 'delete'))),
@@ -560,6 +590,7 @@ export const packageChanges = (currentDataSource, preDataSource, db) => {
               ...fieldChanged,
               ...propChanged,
               ...refEntityChanged,
+              pkChanged: calcPkChanged(cData.fields, pData.fields),
               indexChanged: !!indexChanged,
               ...indexChanged,
               fullFields: cData.fields || [],
@@ -574,6 +605,145 @@ export const packageChanges = (currentDataSource, preDataSource, db) => {
   return assembling(currentDataSource.entities, preDataSource.entities, 'entity')
       .concat(assembling(currentDataSource.views, preDataSource.views, 'view'))
 }
+
+// ---------- 库比对脚本 ----------
+// 数据库里没有字段 id，只能按名称比对，“改名”和“删旧建新”无法区分。
+// 因此会丢数据或需要确认的语句（删字段、疑似改名、改主键）只以注释形式给出，由用户确认后执行。
+const sameText = (a, b) => !!a && !!b && String(a).trim() === String(b).trim();
+const renameScore = (removed, added, removedIndex, addedIndex) => {
+  const typeText = f => [f.type, f.len, f.scale]
+    .map(v => String(v === null || v === undefined ? '' : v).toLocaleLowerCase()).join();
+  return (sameText(removed.defName, added.defName) ? 3 : 0)
+    + (typeText(removed) === typeText(added) ? 2 : 0)
+    + (removedIndex === addedIndex ? 1 : 0);
+};
+const matchRenames = (removed, added, preFields) => {
+  const pairs = [];
+  removed.forEach((r) => {
+    const removedIndex = preFields.findIndex(f => f.originDefKey === r.defKey);
+    added.forEach((a) => {
+      const score = renameScore(r, a, removedIndex, a.index);
+      if (score >= 3) pairs.push({removed: r, added: a, score});
+    });
+  });
+  const result = [];
+  pairs.sort((a, b) => b.score - a.score).forEach((p) => {
+    if (!result.some(r => r.removed === p.removed || r.added === p.added)) result.push(p);
+  });
+  return result;
+};
+
+export const getCompareChanges = (changes, dataSource, db, lang) => {
+  // 使用所连接数据库的模板，而不是工程默认数据库的模板
+  const source = db ? {
+    ...dataSource,
+    profile: {
+      ...dataSource.profile,
+      default: {...(dataSource.profile?.default || {}), db},
+    },
+  } : dataSource;
+  const asComment = (list) => {
+    const lines = _getDataByChanges(list, source, lang).split('\n')
+      .filter(l => l.trim() && !/^\s*(\/\*|--)/.test(l)).map(l => `-- ${l}`);
+    return lines.length ? lines : ['-- （当前数据库的模板没有生成对应语句，请手工处理）'];
+  };
+  const update = data => ({type: 'entity', opt: 'update', data});
+  const confirms = [];
+  const active = [];
+  const entities = changes.filter(c => c.type === 'entity');
+  const deletes = entities.filter(c => c.opt === 'delete');
+  const names = list => (list || []).map(f => f.defKey?.toLocaleLowerCase());
+  entities.filter(c => c.opt === 'add').forEach((c) => {
+    const current = names(c.data.fields);
+    const similar = deletes.find((d) => {
+      const pre = names(d.data.fields);
+      const shared = current.filter(n => pre.includes(n)).length;
+      return shared > 0 && shared / Math.max(current.length, pre.length) >= 0.8;
+    });
+    if (!similar) {
+      active.push(c);
+      return;
+    }
+    const baseInfo = {defKey: c.data.defKey, defName: c.data.defName, comment: c.data.comment};
+    confirms.push([
+      `-- 表 ${c.data.defKey} 可能由 ${similar.data.defKey} 改名而来（字段基本相同），未生成建表语句。`,
+      '-- 如果是改名，执行：',
+      ...asComment([update({
+        baseInfo, baseChanged: {before: {...baseInfo, defKey: similar.data.defKey}, after: baseInfo},
+      })]),
+      '-- 如果是新表，执行：',
+      ...asComment([c]),
+    ]);
+  });
+  entities.filter(c => c.opt === 'update').forEach((c) => {
+    // 表名只是大小写不同时，以库里的写法为准
+    const table = c.data.preDefKey || c.data.baseInfo.defKey;
+    const baseInfo = {...c.data.baseInfo, defKey: table};
+    const added = c.data.fieldAdded || [];
+    const removed = c.data.fieldRemoved || [];
+    const renames = matchRenames(removed, added, c.data.preFields || []);
+    const pending = renames.map(r => r.added);
+    // AFTER 不能引用还没确认的字段，向前找最近的可用字段
+    const position = (field) => {
+      let index = field.index - 1;
+      while (index >= 0 && pending.some(p => p.index === index)) index -= 1;
+      return {...field, afterFieldKey: index < 0 ? null : c.data.fullFields[index].defKey};
+    };
+    const fieldAdded = added.filter(f => !pending.includes(f)).map(position);
+    const fieldModified = c.data.fieldModified || [];
+    if (c.data.baseChanged || fieldAdded.length || fieldModified.length) {
+      active.push(update({
+        ...c.data,
+        baseInfo,
+        baseChanged: c.data.baseChanged && {
+          before: {...c.data.baseChanged.before, defKey: table},
+          after: {...c.data.baseChanged.after, defKey: table},
+        },
+        fieldAdded,
+        fieldModified,
+        fieldRemoved: null,
+        pkChanged: null,
+      }));
+    }
+    renames.forEach((r) => {
+      confirms.push([
+        `-- 表 ${table}：字段 ${r.added.defKey} 可能由 ${r.removed.defKey} 改名而来。`,
+        '-- 如果是改名，执行：',
+        ...asComment([update({baseInfo, fieldModified: [{
+          before: r.removed, after: {...r.removed, defKey: r.added.defKey},
+        }]})]),
+        '-- 如果是新增字段并删除旧字段（旧字段的数据会丢失），执行：',
+        ...asComment([update({baseInfo, fieldAdded: [position(r.added)], fieldRemoved: [r.removed]})]),
+      ]);
+    });
+    removed.filter(f => !renames.some(r => r.removed === f)).forEach((f) => {
+      confirms.push([
+        `-- 表 ${table}：字段 ${f.defKey} 只存在于数据库。确认不再需要（数据会丢失）后执行：`,
+        ...asComment([update({baseInfo, fieldRemoved: [f]})]),
+      ]);
+    });
+    if (c.data.pkChanged) {
+      const {before, after} = c.data.pkChanged;
+      confirms.push([
+        `-- 表 ${table}：主键不一致，数据库为 (${before.join(',')})，模型为 (${after.join(',')})。确认数据满足唯一和非空后执行：`,
+        ...asComment([update({baseInfo, pkChanged: c.data.pkChanged})]),
+      ]);
+    }
+  });
+  const parts = active.length ? [_getDataByChanges(active, source, lang)] : [];
+  if (deletes.length) {
+    const limit = 20;
+    confirms.push([
+      `-- 以下 ${deletes.length} 张表只存在于数据库，不会生成删除语句：`,
+      `--   ${deletes.slice(0, limit).map(d => d.data.defKey).join(', ')}${deletes.length > limit ? ' 等' : ''}`,
+    ]);
+  }
+  if (confirms.length) {
+    parts.push(['/* --------------- 需要确认，默认不执行 --------------- */']
+      .concat(confirms.map(c => c.join('\n'))).join('\n'));
+  }
+  return parts.join('\n\n');
+};
 
 export const getMaxVersion = (sortData) => {
   const numArray = sortData[0]?.name?.split('.');

@@ -35,10 +35,12 @@ export default React.memo(forwardRef(({prefix, dataSource, onCheck, ruleResults,
           return 'spinner';
         } else if(currentRule.status === 1) {
           iconType = 'check';
-          if(currentRule.checkResult.some(c => (c.ruleControlIntensity === 'F') && (!c.result))) {
+          if(currentRule.checkResult.some(c => (c.ruleControlIntensity === 'F') && (!c.result) && (!c.error))) {
             iconType = 'close';
-          } else if(currentRule.checkResult.some(c => (c.ruleControlIntensity === 'S') && (!c.result))) {
+          } else if(currentRule.checkResult.some(c => (c.ruleControlIntensity === 'S') && (!c.result) && (!c.error))) {
             iconType = 'exclamation-triangle';
+          } else if(currentRule.checkResult.some(c => c.error)) {
+            return 'error';
           }
         } else {
           return 'error';

@@ -53,7 +53,7 @@ import {
   allType,
   pdman2sino,
   emptyDictSQLTemplate,
-  reduceProject,
+  needsMigration, reduceProject,
   calcDomains,
   reset,
   updateHeaders,
@@ -81,7 +81,6 @@ import {getPrefix} from '../../lib/prefixUtil';
 import {firstUp} from '../../lib/string';
 import {connectDB, getLogPath, selectWordFile, selectDir, showItemInFolder, openFileOrDirPath, fileExists} from '../../lib/middle';
 import { imgAll } from '../../lib/generatefile/img';
-import {compareVersion} from '../../lib/update';
 import {notify} from '../../lib/subscribe';
 import {READING} from '../../lib/variable';
 import LogicEntity from '../container/logicentity';
@@ -1054,7 +1053,7 @@ const Index = React.memo(({getUserData, mode, isChildWindow,
         const onCancel = () => {
           modal.close();
         };
-        const compareType = compareVersion('3.5.0', newData.version.split('.')) ? 'defKey' : 'old';
+        const compareType = needsMigration('3.5.0', newData.version) ? 'defKey' : 'old';
         newData = reduceProject(newData, compareType);
         const checkDefaultDb = () => {
           const dbPath = 'profile.default.db';
