@@ -35,6 +35,11 @@
 
 - 业务流程画布：悬停节点时显示连接桩、移出后隐藏，恢复从连接桩拖出连线建立流转；只读画布不显示连接桩。
 
+### 打开工程
+
+- 修复 CS-M 保存过的工程再次打开时报 `toLocaleLowerCase is not a function`：文件里写的是应用版本（如 0.5.0），打开时被误当成早于 3.x 的旧文件重复迁移。
+- 改过名的工程文件（如 `xxx.pdma_test.json`）可以直接打开，是否为工程按文件内容判断；选中无效文件时弹出错误提示，不再没有反应。
+
 ### 增量 DDL、库比对与规范检查
 
 - 增量 DDL 模板重写，14 种数据库共用一份源文件 `src/lib/template/CodeTemplate/increment-update.dot`，修改后运行 `node bin/sync-ddl-templates.js` 写入内置工程。补齐原先没有增量模板的 DB2、达梦、GaussDB、Kingbase、MaxCompute、SQLite、Hive。

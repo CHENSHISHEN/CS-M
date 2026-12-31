@@ -17,10 +17,9 @@ import allLangData from '../../lang';
 import { projectSuffix } from '../../../profile';
 import emptyProject from '../../lib/template/empty';
 import { version } from '../../../package';
-import {reduceProject, transformationData} from '../../lib/datasource_util';
+import {isProjectData, needsMigration, reduceProject, transformationData} from '../../lib/datasource_util';
 import {setMemoryCache} from '../../lib/cache';
 import * as template from '../../lib/template';
-import {compareVersion} from '../../lib/update';
 import {EDIT, READING} from '../../lib/variable';
 import '../../lib/Math';
 import {
@@ -307,8 +306,8 @@ export const readProject = (path, title, getState, type, isDemoProject, mode = E
     // 判断项目文件是否为只读权限
     readJsonPromise(path, true)
       .then((data) => {
-        if (data.version) trackProjectVersion(path, data);
-        if (!data.version) {
+        if (isProjectData(data)) trackProjectVersion(path, data);
+        if (!isProjectData(data)) {
           // 无效的项目
           const err = new Error(allLangData[config.lang].invalidProjectData);
           dispatch(readProjectFail(err));
@@ -353,7 +352,7 @@ export const openDemoProject = (h, t, title, type) => {
     if (!tempH) {
       tempH = template[isDemoProject];
     }
-    const data = transformationData(compareVersion('3.5.0', tempH.version.split('.'))
+    const data = transformationData(needsMigration('3.5.0', tempH.version)
       ? reduceProject(tempH, 'defKey') : tempH);
     setMemoryCache('data', data);
     dispatch(readProjectSuccess(data, '', isDemoProject, EDIT));
@@ -372,6 +371,8 @@ export const openProject = (title, type, path, suffix, isDemoProject, mode) => {
         if (filePath) readProject(filePath, title, getState, type, isDemoProject, mode)(dispatch);
       }).catch((err) => {
         dispatch(readProjectFail(err));
+        // 只派发失败不会有任何提示，需要同时把错误交给全局弹窗
+        dispatch(closeLoading(STATUS[2], err));
       });
     }
   };

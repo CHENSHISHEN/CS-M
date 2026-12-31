@@ -1756,6 +1756,21 @@ export const getFieldBaseType = (...args) => {
   return _getFieldBaseType(...args);
 }
 
+// 工程文件是否早于某个数据结构版本，需要执行旧版迁移。
+// PDManer/CHINER 的文件版本从 3.0.0 开始；CS-M 保存时写入的是应用自身版本（0.x 起），
+// 数据结构已经是最新的，不能按版本号大小当成更早的文件再迁移一遍。
+export const needsMigration = (target, version) => {
+  const parts = String(version || '').split('.');
+  return parseInt(parts[0], 10) >= 3 && compareVersion(target, parts);
+}
+
+// 按内容判断是否为工程文件，不依赖文件名
+export const isProjectData = (data) => {
+  return !!data && typeof data === 'object' && !Array.isArray(data)
+    && typeof data.version === 'string' && !!data.version
+    && (data.module === 'metrics' || Array.isArray(data.entities) || !!data.drawings || !!data.business);
+}
+
 export const transformationData = (oldDataSource) => {
   // 指标库独立项目（module=metrics）不是数据项目：下面的旧版迁移按 version 判断，会往文件里补
   // entities/profile 等数据项目结构（新文件 version 为应用版本，低于这些历史版本号），一律跳过
@@ -1791,7 +1806,7 @@ export const transformationData = (oldDataSource) => {
     };
   }
   // 2.处理新增的列
-  if (compareVersion('3.1.0', oldDataSource.version.split('.'))) {
+  if (needsMigration('3.1.0', oldDataSource.version)) {
     const refactor = (e) => {
       if ((e.headers || []).findIndex(h => h.refKey === 'uiHint') < 0) {
         return {
@@ -1816,7 +1831,7 @@ export const transformationData = (oldDataSource) => {
     };
   }
   // 3.处理新增的数据字典模板
-  if (compareVersion('3.2.0', oldDataSource.version.split('.'))) {
+  if (needsMigration('3.2.0', oldDataSource.version)) {
     const codeTemplates = _.get(tempDataSource, 'profile.codeTemplates', []);
     if (!codeTemplates.some(t => {
       return t.applyFor === 'dictSQLTemplate' && t.type === 'dbDDL'
@@ -1831,17 +1846,17 @@ export const transformationData = (oldDataSource) => {
       };
     }
   }
-  if (compareVersion('3.5.0', oldDataSource.version.split('.'))) {
+  if (needsMigration('3.5.0', oldDataSource.version)) {
     tempDataSource = reduceProject(tempDataSource, 'defKey');
   }
-  if (compareVersion('3.5.2', oldDataSource.version.split('.'))) {
+  if (needsMigration('3.5.2', oldDataSource.version)) {
     tempDataSource = {
       ...tempDataSource,
       entities: (tempDataSource.entities || []).map(d => updateHeaders(d, 'entity')),
       views: (tempDataSource.views || []).map(d => updateHeaders(d, 'view')),
     };
   }
-  if (compareVersion('3.5.6', oldDataSource.version.split('.'))) {
+  if (needsMigration('3.5.6', oldDataSource.version)) {
     tempDataSource = {
       ...tempDataSource,
       diagrams: (tempDataSource.diagrams || []).map(d => {
@@ -1867,7 +1882,7 @@ export const transformationData = (oldDataSource) => {
     };
   }
   // 4.处理新增的版本模板
-  if (compareVersion('4.0.0', oldDataSource.version.split('.'))) {
+  if (needsMigration('4.0.0', oldDataSource.version)) {
     const dataTypeSupports = (tempDataSource?.profile?.dataTypeSupports || [])
         .map(d => d.defKey?.toLocaleLowerCase());
     const codeTemplates = demoProject?.profile?.codeTemplates || [];
@@ -1905,7 +1920,7 @@ export const transformationData = (oldDataSource) => {
       }
     }
   }
-  if (compareVersion('4.1.0', oldDataSource.version.split('.'))){
+  if (needsMigration('4.1.0', oldDataSource.version)){
     const columns = getFullColumns().map(c => ({refKey: c.newCode, hideInGraph: c.relationNoShow}));
     const getDefaultHeader = (e) => {
       return {
@@ -1928,7 +1943,7 @@ export const transformationData = (oldDataSource) => {
     }
   }
 
-  if (compareVersion('4.1.1', oldDataSource.version.split('.'))){
+  if (needsMigration('4.1.1', oldDataSource.version)){
     const resetField = (d) => {
       return {
         ...d,
@@ -1958,7 +1973,7 @@ export const transformationData = (oldDataSource) => {
     }
   }
 
-  if (compareVersion('4.2.0', oldDataSource.version.split('.'))){
+  if (needsMigration('4.2.0', oldDataSource.version)){
     // 某些低版本数据修复
     const columns = getFullColumns().map(c => ({refKey: c.newCode, hideInGraph: c.relationNoShow}));
     const resetField = (d) => {
@@ -1986,7 +2001,7 @@ export const transformationData = (oldDataSource) => {
       entities: (tempDataSource.entities || []).map(e => resetField(e)),
     }
   }
-  if (compareVersion('4.7.0', oldDataSource.version.split('.'))) {
+  if (needsMigration('4.7.0', oldDataSource.version)) {
     const mappings = oldDataSource.dataTypeMapping?.mappings || [];
     const domains = oldDataSource.domains || [];
     const db = _.get(oldDataSource, 'profile.default.db',
@@ -2044,7 +2059,7 @@ export const transformationData = (oldDataSource) => {
       }))
     }
   }
-  if (compareVersion('4.9.0', oldDataSource.version.split('.'))) {
+  if (needsMigration('4.9.0', oldDataSource.version)) {
     // 调整nameTemplate位置
     tempDataSource = {
       ...tempDataSource,
@@ -2072,7 +2087,7 @@ export const transformationData = (oldDataSource) => {
       },
     }
   }
-  if (compareVersion('4.9.2', oldDataSource.version.split('.'))) {
+  if (needsMigration('4.9.2', oldDataSource.version)) {
     // 调整nameTemplate位置
     tempDataSource = {
       ...tempDataSource,

@@ -358,7 +358,8 @@ export const openFileOrDirPath = (filters, properties, rest) => {
 
 export const openProjectFilePath = (errorFileMessage, suffix) => {
   const tempSuffix = suffix || projectSuffix;
-  const extensions = suffix ? [suffix] : [`${projectSuffix}.json`, 'chnr.json'];
+  // 工程文件可能被改名（如 xxx.pdma_test.json），只要求是 json，是否为工程由读取后的内容判断
+  const extensions = suffix ? [suffix] : [`${projectSuffix}.json`, 'chnr.json', 'json'];
   return new Promise((res, rej) => {
     openFileOrDirPath([{ name: tempSuffix, extensions: extensions}]).then((file) => {
       if (!file) {
