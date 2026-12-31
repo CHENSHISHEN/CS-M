@@ -51,6 +51,7 @@ const data = load('src/lib/datasource_util.js', {
   './update': {}, './template/教学管理系统.pdma.json': {}, './subscribe': {}, './utils': util,
   './event_tool': {}, './concept_logical_links': conceptLinks,
   './quality/projectMetadata': projectMetadata, './metrics/persistence': metricPersistence,
+  './template/upgradeBuiltin': {upgradeBuiltin: d => d},
   './drawing_persistence': {drawingPersistence: {isSaved: () => true}},
 });
 const refs = load('src/app/workbench/references.js');

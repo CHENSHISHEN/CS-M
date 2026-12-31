@@ -27,12 +27,18 @@ export default React.memo(({parent: { sourceEntity, key, metaFieldsData }, metaD
           <span style={{width: columnFieldWidth.type}}><FormatMessage id='components.compare.type'/></span>
           <span style={{width: columnFieldWidth.length}}><FormatMessage id='components.compare.len'/></span>
           <span style={{width: columnFieldWidth.scale}}><FormatMessage id='components.compare.scale'/></span>
+          <span style={{width: columnFieldWidth.primaryKey}}><FormatMessage id='components.compare.primaryKey'/></span>
+          <span style={{width: columnFieldWidth.notNull}}><FormatMessage id='components.compare.notNull'/></span>
+          <span style={{width: columnFieldWidth.defaultValue}}><FormatMessage id='components.compare.defaultValue'/></span>
           <span style={{width: columnFieldWidth.comment}}><FormatMessage id='components.compare.comment'/></span>
           <span style={{width: columnFieldWidth.defKey}}><FormatMessage id='components.compare.fieldCode'/></span>
           <span style={{width: columnFieldWidth.defName}}><FormatMessage id='components.compare.name'/></span>
           <span style={{width: columnFieldWidth.type}}><FormatMessage id='components.compare.type'/></span>
           <span style={{width: columnFieldWidth.length}}><FormatMessage id='components.compare.len'/></span>
           <span style={{width: columnFieldWidth.scale}}><FormatMessage id='components.compare.scale'/></span>
+          <span style={{width: columnFieldWidth.primaryKey}}><FormatMessage id='components.compare.primaryKey'/></span>
+          <span style={{width: columnFieldWidth.notNull}}><FormatMessage id='components.compare.notNull'/></span>
+          <span style={{width: columnFieldWidth.defaultValue}}><FormatMessage id='components.compare.defaultValue'/></span>
           <span style={{width: columnFieldWidth.comment}}><FormatMessage id='components.compare.comment'/></span>
         </div>;
     }
@@ -91,6 +97,24 @@ export default React.memo(({parent: { sourceEntity, key, metaFieldsData }, metaD
         }
         return '';
     };
+    // 主键、非空、默认值：两侧都显示，否则有差异时看不出原因
+    const renderFlag = (value, name) => {
+        if(value) return '√';
+        return checkIsChange(name) ? '×' : '';
+    };
+    const renderConstraints = (field, getClass) => [
+      <span key='primaryKey' className={getClass('primaryKey')} style={{textAlign: 'center', width: columnFieldWidth.primaryKey}}>
+        <span>{renderFlag(field.primaryKey, 'primaryKey')}</span>
+      </span>,
+      <span key='notNull' className={getClass('notNull')} style={{textAlign: 'center', width: columnFieldWidth.notNull}}>
+        <span>{renderFlag(field.notNull || field.primaryKey, 'notNull')}</span>
+      </span>,
+      <Tooltip key='defaultValue' placement='top' title={field.defaultValue}>
+        <span className={getClass('defaultValue')} style={{textAlign: 'left', width: columnFieldWidth.defaultValue}}>
+          <span>{field.defaultValue}</span>
+        </span>
+      </Tooltip>,
+    ];
     return <div className={`${currentPrefix}-compare-list-container-content-list-item-field`}>
       <span style={{width: columnFieldWidth.status}}>
         <span className={`${currentPrefix}-compare-list-container-content-list-item-${isDiff ? 'diff' : 'same'}`}>
@@ -120,6 +144,7 @@ export default React.memo(({parent: { sourceEntity, key, metaFieldsData }, metaD
       <span className={checkIsChange('scale')} style={{textAlign: 'right', width: columnFieldWidth.scale}}>
         <span>{sourceField.defKey && sourceField.scale}</span>
       </span>
+      {renderConstraints(sourceField, checkIsChange)}
       <Tooltip placement='top' title={sourceField.comment}>
         <span
           style={{textAlign: 'left', width: columnFieldWidth.comment}}
@@ -149,6 +174,7 @@ export default React.memo(({parent: { sourceEntity, key, metaFieldsData }, metaD
       <span style={{textAlign: 'right', width: columnFieldWidth.scale}}>
         <span>{metaField.scale}</span>
       </span>
+      {renderConstraints(metaField, () => '')}
       <Tooltip placement='top' title={metaField.comment}>
         <span style={{textAlign: 'left', width: columnFieldWidth.comment}} className={`${currentPrefix}-compare-list-container-content-list-item-comment`}>
           <span>{metaField.comment}</span>

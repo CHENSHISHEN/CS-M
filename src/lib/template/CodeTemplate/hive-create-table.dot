@@ -1,0 +1,32 @@
+{{
+    /* 扩展属性：partitioned by（分区字段）、stored as（默认 orc）、location、external（true 时建外部表） */
+    let props = it.entity.properties || {};
+    let prop = function(name){ return props[name] === undefined || props[name] === null ? '' : String(props[name]).trim(); };
+    let esc = function(v){ return String(v || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'"); };
+    let note = function(o){ return esc([o.defName, o.comment].filter(function(v){ return v && String(v).trim(); }).join(';')); };
+    let partition = prop('partitioned by').replace(/^\(([\s\S]*)\)$/, '$1').trim();
+    let partitionBy = partition.replace(/(^|,\s*)([A-Za-z_]\w*)(?=\s+[A-Za-z])/g, '$1`$2`');
+    let partitionKeys = (partitionBy.match(/(^|,\s*)`[^`]+`/g) || []).map(function(k){ return k.replace(/[,\s`]/g, '').toLowerCase(); });
+    let hiveType = function(f){
+        let type = String(f.type || '').toLowerCase();
+        let size = f.len > 0 ? '(' + f.len + (f.scale > 0 ? ',' + f.scale : '') + ')' : '';
+        if(['varchar','char','text','datetime'].indexOf(type) >= 0){ return 'string'; }
+        if(['bit','integer','mediumint','tinyint unsigned'].indexOf(type) >= 0){ return 'int'; }
+        if(type === 'int unsigned'){ return 'bigint'; }
+        if(type === 'double' && size){ return 'decimal' + size; }
+        return type === 'decimal' ? type + size : type;
+    };
+    /* 分区字段不能同时出现在普通字段里 */
+    let columns = it.entity.fields.filter(function(f){ return partitionKeys.indexOf(String(f.defKey).toLowerCase()) < 0; });
+}}drop table if exists {{=it.entity.defKey}};
+create {{? prop('external').toLowerCase() === 'true'}}external {{?}}table if not exists {{=it.entity.defKey}}(
+{{~columns:field:index}}
+    `{{=it.func.lowerCase(field.defKey)}}` {{=hiveType(field)}} comment '{{=note(field)}}'{{= index < columns.length-1 ? ',' : '' }}
+{{~}}
+)
+comment '{{=note(it.entity)}}'
+{{? partitionBy}}partitioned by ({{=partitionBy}})
+{{?}}stored as {{=prop('stored as') || 'orc'}}
+{{? prop('location')}}location '{{=esc(prop('location').replace(/^'|'$/g, ''))}}'
+{{?}};
+$blankline

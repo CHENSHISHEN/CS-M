@@ -1,0 +1,57 @@
+{
+  "templates": {
+    "mysql": {
+      "update": [
+        "5933-2cibhpv9pih",
+        "5815-1mh7s6ddohy"
+      ]
+    },
+    "oracle": {
+      "update": [
+        "6586-wosxx0b4t9"
+      ]
+    },
+    "sqlserver": {
+      "update": [
+        "6697-1w0d7q5w57w"
+      ]
+    },
+    "postgresql": {
+      "update": [
+        "7260-10bsbp6y5h9"
+      ]
+    },
+    "hive": {
+      "createTable": [
+        "1714-1z1m6t3pgz1",
+        "1744-11x0alp9oat"
+      ]
+    },
+    "gbase": {
+      "update": [
+        "6586-wosxx0b4t9"
+      ]
+    },
+    "doris": {
+      "update": [
+        "5933-2cibhpv9pih"
+      ]
+    },
+    "highgo": {
+      "update": [
+        "7260-10bsbp6y5h9"
+      ]
+    }
+  },
+  "rules": {
+    "2BAB122B-8811-40BB-89F3-CDC24B5862D3": [
+      "240-9m0wlft8lg"
+    ],
+    "DE8F8598-5D53-4727-A837-7816C2AF99D9": [
+      "313-8exxeb0u1n"
+    ],
+    "D330BCC3-DBAB-4677-8C5A-A301003A5878": [
+      "224-1bahuwohvnq"
+    ]
+  }
+}

@@ -7,6 +7,7 @@ import emptyProjectTemplate from '../lib/template/empty.json';
 import {separator} from '../../profile';
 import {firstUp} from './string';
 import {compareVersion} from './update';
+import {upgradeBuiltin} from './template/upgradeBuiltin';
 import demoProject from './template/教学管理系统.pdma.json';
 import {notify} from './subscribe';
 import {
@@ -2078,7 +2079,8 @@ export const transformationData = (oldDataSource) => {
       namingRules: tempDataSource.namingRules || emptyProjectTemplate.namingRules,
     }
   }
-    return tempDataSource;
+    // 用户没有改过的旧内置模板和规则，换成当前内置版本
+    return upgradeBuiltin(tempDataSource, emptyProjectTemplate);
 };
 
 export const validateNeedSave = (dataSource) => {

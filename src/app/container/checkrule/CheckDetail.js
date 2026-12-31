@@ -16,10 +16,12 @@ export default React.memo(({prefix, setType, ruleData, dataSource, jumpDetail, i
         setCurrentRule(ruleData);
     }, [ruleData]);
     const getCurrentRuleResult = (id, filter) => {
-      if(currentRule.checkResult.some(r => (filter ? filter(r, id) : true) && (!r.result) && (r.ruleControlIntensity === 'F'))) {
+      if(currentRule.checkResult.some(r => (filter ? filter(r, id) : true) && (!r.result) && (!r.error) && (r.ruleControlIntensity === 'F'))) {
         return 'fail';
-      } else if(currentRule.checkResult.some(r => (filter ? filter(r, id) : true) && (!r.result) && (r.ruleControlIntensity === 'S'))) {
+      } else if(currentRule.checkResult.some(r => (filter ? filter(r, id) : true) && (!r.result) && (!r.error) && (r.ruleControlIntensity === 'S'))) {
         return 'warring';
+      } else if(currentRule.checkResult.some(r => (filter ? filter(r, id) : true) && r.error)) {
+        return 'checkError';
       }
       return 'pass';
     };
@@ -42,14 +44,14 @@ export default React.memo(({prefix, setType, ruleData, dataSource, jumpDetail, i
           {
             currentRule?.checkResult?.filter(r => (r.ruleId === ruleId) && (!r.result)).map((r) => {
               if(r.applyFieldType === 'entity') {
-                return <div key={`${ruleId}_${currentData.id}`}>
+                return <div key={`${ruleId}_${currentData.id}`} title={r.error}>
                   <span>{currentData.defName}</span>
                   <span>{currentData.defKey}</span>
                   <span />
                 </div>;
               } else if(r.applyFieldType === 'field' || r.applyFieldType === 'index') {
                 return (currentData[r.applyFieldType === 'field' ? 'fields' : 'indexes'] || []).filter(f => f.id === r.dataId).map((f) => {
-                  return <div key={`${ruleId}_${f.id}`}>
+                  return <div key={`${ruleId}_${f.id}`} title={r.error}>
                     <span>{f.defName}</span>
                     <span>{f.defKey}</span>
                     <span onClick={() => jumpDetail(currentData, dataSource, {
@@ -79,7 +81,9 @@ export default React.memo(({prefix, setType, ruleData, dataSource, jumpDetail, i
           postWorkerFuc('utils.execCheck', true, [
               {
                   ...dataSource,
-                  entities: [currentData],
+                  // 其余数据表用于解析外键引用的表名和字段名
+                  entities: [currentData].concat((dataSource.entities || [])
+                      .filter(item => item.id !== currentData.id)),
               },
               currentData.id,
           ]).then((res) => {

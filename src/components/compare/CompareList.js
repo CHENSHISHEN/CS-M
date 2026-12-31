@@ -86,7 +86,7 @@ export default React.memo(forwardRef(({prefix, style, dataSource, config, empty,
       diff: 70,
       defKey: 200 * 2,
       defName: 200 * 2,
-      comment: 200 * 2,
+      comment: 300 * 2,
       fieldsCount: 60 * 2,
       opt: 150,
     };
@@ -94,11 +94,14 @@ export default React.memo(forwardRef(({prefix, style, dataSource, config, empty,
     const columnFieldWidth = {
         status: 30,
         defKey: 200,
-        defName: 200,
-        comment: 200,
+        defName: 150,
+        comment: 150,
         type: 100,
         length: 60,
         scale: 70,
+        primaryKey: 50,
+        notNull: 50,
+        defaultValue: 100,
     };
     if(defaultMeta) {
         columnWidth.remove = 40;
@@ -488,9 +491,10 @@ export default React.memo(forwardRef(({prefix, style, dataSource, config, empty,
     };
     const showDDL = (btn) => {
         btn.updateStatus('loading');
-        postWorkerFuc('dataSourceVersion.getChanges', true, [
-            changes.filter(c => c.opt !== 'delete'),
+        postWorkerFuc('dataSourceVersion.getCompareChanges', true, [
+            changes,
             dataSource,
+            dbConn.filter(d => d.defKey === meta)[0]?.type,
         ])
             .then((value) => {
                 let modal;

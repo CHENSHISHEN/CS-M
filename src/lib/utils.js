@@ -1978,17 +1978,31 @@ export const execCheck = (dataSource, checkId) => {
     const namingRules = (dataSource.namingRules || []).filter(r => r.enable);
     let d = (dataSource.entities || []).concat(dataSource.logicEntities || [])
         .find(d => d.id === checkId);
+    // 规则自身出错和“不符合规范”是两回事：出错时带上 error，由界面单独显示
     const execFunction = (code, data) => {
-        // eslint-disable-next-line no-new-func
-        const myFunction = new Function('data', code);
-        let res = '';
         try {
-            res = myFunction(data);
+            // eslint-disable-next-line no-new-func
+            return {result: new Function('data', code)(data)};
         } catch (e) {
-            res = false;
+            return {result: false, error: e?.message || String(e)};
         }
-        return res;
     }
+    const allEntities = (dataSource.entities || []).concat(dataSource.logicEntities || []);
+    const fields = (d.fields || []).map(f => ({...f, ..._transform(f, dataSource)}));
+    // 传给规则的数据表：字段带上转换后的类型（dbType），关联关系附带代码（库里只存了 ID）
+    const ruleEntity = {
+        ...d,
+        fields,
+        correlations: (d.correlations || []).map(c => {
+            const refEntity = allEntities.find(e => e.id === c.refEntity);
+            return {
+                ...c,
+                myFieldDefKey: fields.find(f => f.id === c.myField)?.defKey || c.myField,
+                refEntityDefKey: refEntity?.defKey || c.refEntity,
+                refFieldDefKey: (refEntity?.fields || []).find(f => f.id === c.refField)?.defKey || c.refField,
+            };
+        }),
+    };
     return {
         dataId: d.id,
         checkResult: namingRules.reduce((p, n) => {
@@ -2000,24 +2014,20 @@ export const execCheck = (dataSource, checkId) => {
                         dataId: d.id,
                         applyFieldType: n.applyFieldType,
                         ruleControlIntensity: n.controlIntensity,
-                        result: execFunction(n.programCode, {
-                            [typeName]: d
+                        ...execFunction(n.programCode, {
+                            [typeName]: ruleEntity
                         })
                     });
                 } else if(n.applyFieldType === 'field') {
-                    return p.concat((d.fields || []).map(f => {
-                        const tempData = {
-                            ...f,
-                            ..._transform(f, dataSource)
-                        };
+                    return p.concat(fields.map(f => {
                         return {
                             ruleId: n.id,
                             dataId: f.id,
                             applyFieldType: n.applyFieldType,
                             ruleControlIntensity: n.controlIntensity,
-                            result: execFunction(n.programCode, {
-                                [typeName]: d,
-                                field: tempData
+                            ...execFunction(n.programCode, {
+                                [typeName]: ruleEntity,
+                                field: f
                             })
                         }
                     }))
@@ -2038,8 +2048,8 @@ export const execCheck = (dataSource, checkId) => {
                             dataId: i.id,
                             applyFieldType: n.applyFieldType,
                             ruleControlIntensity: n.controlIntensity,
-                            result: execFunction(n.programCode, {
-                                [typeName]: d,
+                            ...execFunction(n.programCode, {
+                                [typeName]: ruleEntity,
                                 index: tempData
                             })
                         }
